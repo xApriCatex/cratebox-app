@@ -28,7 +28,10 @@ name: Pro locked without the App Store
 - extendedWaitUntil:
     visible: "What Pro adds"
     timeout: 15000
-- back
+- runFlow:
+    file: ../sub/back.yaml
+    env:
+      HERE: "What Pro adds"
 - extendedWaitUntil:
     visible: "Save a library backup.*"
     timeout: 15000
@@ -99,11 +102,17 @@ name: Pro locked without the App Store
 - tapOn: "OK"
 - assertNotVisible: "Pro is on"
 - assertVisible: "Get Pro.*"
-- back
+- runFlow:
+    file: ../sub/back.yaml
+    env:
+      HERE: "What Pro adds"
 - extendedWaitUntil:
     visible: "Theme"
     timeout: 15000
-- back
+- runFlow:
+    file: ../sub/back.yaml
+    env:
+      HERE: "Theme"
 # Smart playlists are Pro too: + opens the Pro screen; ordinary playlists stay free.
 - extendedWaitUntil:
     visible: "Playlists"
@@ -117,4 +126,4 @@ name: Pro locked without the App Store
 - extendedWaitUntil:
     visible: "What Pro adds"
     timeout: 15000
-- back
+- assertNotVisible: "Pro is on"

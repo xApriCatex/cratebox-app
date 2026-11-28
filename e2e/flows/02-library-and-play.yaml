@@ -31,8 +31,12 @@ name: Songs copied in show up and play
     timeout: 15000
 - assertVisible: "Harbor Lights, .*"
 - assertNotVisible: "Copper Kettle, .*"
+- assertVisible: "Tidewater"
 - takeScreenshot: 04-album
-- back
+- runFlow:
+    file: ../sub/back.yaml
+    env:
+      HERE: "Tidewater"
 - extendedWaitUntil:
     visible: "Folders"
     timeout: 15000

@@ -108,6 +108,14 @@ for F in $FLOWS; do
   FLOW="$HERE/flows/$F.yaml"
   echo "==== $F ===="
   if [ ! -f "$FLOW" ]; then echo "FAILED: flow $F.yaml is missing"; FAILED=1; continue; fi
+  # Every flow starts from the app closed. The phone closes it, not the robot: on this simulator the robot's own
+  # "terminate" waited a minute on Cratebox after the app had already exited (seen in the system log), then the robot
+  # itself fell over. Closing it here first leaves the robot's launch nothing to stop.
+  if [ "$F" != 01-first-run ]; then
+    xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5; do pgrep -f "\.app/$NAME\$" >/dev/null || break; sleep 1; done
+    pgrep -f "\.app/$NAME\$" >/dev/null && echo "Note: the app was still running 5 s after being closed."
+  fi
   case "$F" in
     04-*) snapshot before-pro || FAILED=1 ;;
     05-*) snapshot before-restart || FAILED=1 ;;

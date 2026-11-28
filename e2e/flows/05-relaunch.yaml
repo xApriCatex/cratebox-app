@@ -1,9 +1,9 @@
 # Closed and opened again: every song and the playlist are still there (run.sh compares every song and playlist field
-# with what was stored before the app was closed).
+# with what was stored before the app was closed). run.sh closes the app before every flow, this one included, so
+# the launch here is a fresh start of the app from closed.
 appId: app.cratebox
 name: Everything is kept after closing the app
 ---
-- stopApp
 - launchApp
 - extendedWaitUntil:
     visible: "Harbor Lights, .*"

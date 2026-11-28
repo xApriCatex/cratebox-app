@@ -1,0 +1,38 @@
+# Back one screen, the way a person does: the back button at the top left, or failing that a swipe in from the left
+# edge. (Maestro's own `back` presses Android's back key and does nothing on an iPhone.) The caller names a text only
+# the screen being left shows (HERE); the step fails unless that screen is gone afterwards.
+appId: app.cratebox
+---
+- runFlow:
+    when:
+      visible:
+        id: "BackButton"
+    commands:
+      - tapOn:
+          id: "BackButton"
+      - waitForAnimationToEnd:
+          timeout: 3000
+- runFlow:
+    when:
+      visible: ${HERE}
+    commands:
+      - runFlow:
+          when:
+            visible: "Back"
+          commands:
+            - tapOn: "Back"
+            - waitForAnimationToEnd:
+                timeout: 3000
+- runFlow:
+    when:
+      visible: ${HERE}
+    commands:
+      - swipe:
+          start: "1%, 45%"
+          end: "85%, 45%"
+          duration: 400
+      - waitForAnimationToEnd:
+          timeout: 3000
+- extendedWaitUntil:
+    notVisible: ${HERE}
+    timeout: 10000
