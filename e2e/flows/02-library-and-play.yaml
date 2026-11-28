@@ -68,6 +68,6 @@ name: Songs copied in show up and play
 - extendedWaitUntil:
     visible: "What Pro adds"
     timeout: 15000
-- assertVisible: "Sleep timer: stop after some minutes.*"
+- assertVisible: ".*Sleep timer: stop after some minutes.*"
 - assertNotVisible: "Pro is on"
 - takeScreenshot: 07-pro-from-sleep
