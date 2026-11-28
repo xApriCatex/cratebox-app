@@ -140,6 +140,17 @@ let keychainFailed = false;
 // the App Store part, so it never unlocks, not even from a remembered purchase. A store that is merely offline is not this.
 let nativeBroken = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+// The last check got no answer from the App Store (no signal, an error, or none in time, 43fc): nothing is known
+// either way, so the Pro screen asks again when it opens, and a minute later it is asked again anyway (rule 40z).
+let unsure = false;
+const retrySoon = () => {
+  if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; void refresh(); }, 60_000);
+};
+
+/** The Pro screen opened: if the last check got no answer, ask again (a newer answer still wins, 41b/43fd). */
+export function checkIfUnsure(): Promise<void> {
+  return unsure ? refresh() : Promise.resolve();
+}
 
 export async function refresh() {
   const seen = ++changes;
@@ -149,6 +160,7 @@ export async function refresh() {
   if (unsaved && latest) void save(latest);
   if (!(await connect())) {
     unasked();
+    unsure = true;
     if (state.status === 'checking') set({ status: 'free' });
     if (!iap || nativeBroken) {
       // Only this phone's view changes: the remembered purchase stays in the keychain for a proper build.
@@ -158,19 +170,22 @@ export async function refresh() {
     else {
       if (keychainFailed && state.status !== 'owned') set({ error: CHECK_FAILED });
       // Rule 40z: the store was out of reach (no signal); ask again in a minute while the app stays open.
-      if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; void refresh(); }, 60_000);
+      retrySoon();
     }
     return;
   }
   const yes = await owns();
   if (yes === null) {
     unasked();
+    unsure = true;
+    retrySoon();
     // No answer (or none in time, 43fc): access stays as it is, but the wait for a first answer ends.
     if (state.status === 'checking') set({ status: 'free', error: keychainFailed ? CHECK_FAILED : state.error });
     return;
   }
   // Rule 41b: an answer to an older question never overrules a newer one, a "yes" no more than a "no".
   if (seen !== changes) return;
+  unsure = false;
   if (yes) return grant();
   // Ask to Buy declined (or left to lapse): Apple answered "not owned", so the wait is over and Buy works again.
   if (yes === false && state.status === 'waiting') return set({ status: 'free', error: null });
@@ -217,7 +232,7 @@ function listen(kit: typeof IAP): boolean {
   // Rule 40z: a purchase approved, refunded or restored elsewhere shows when the app comes back to the front.
   // The price is fetched again too (rule 43bj): one changed in App Store Connect shows without a restart.
   AppState.addEventListener('change', s => {
-    if (s === 'active') { void refresh(); void loadPrice(); }
+    if (s === 'active') { void refresh(); void loadPrice(); restoreBackOnScreen(); }
   });
   return true;
 }
@@ -304,13 +319,53 @@ export async function buy() {
 
 /** Restore: asks Apple to sync this account's purchases, then checks again. */
 let restoring: Promise<RestoreResult> | null = null;
-export function restore(): Promise<RestoreResult> {
-  // A second tap while the first is still asking Apple gets the same answer, never a false "none found".
-  if (!restoring) restoring = doRestore().finally(() => (restoring = null));
-  return restoring;
+// Apple's sign-in sheet inside a Restore has no time limit (the person is answering it). But a Restore still running
+// this long with the app on screen (counted from the tap, or from the app coming back to the front after the sheet)
+// is stuck: the lookup after the sign-in never answered. It is dropped, the buttons work again, and a new tap makes a
+// fresh call. Anything the dropped one answers later is ignored.
+export const RESTORE_MS = 60_000;
+let restoreRun = 0;
+let restoreClock = 0;
+let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+let dropRestore: (() => void) | null = null;
+function armRestoreTimer() {
+  if (restoreTimer) clearTimeout(restoreTimer);
+  restoreClock = Date.now();
+  restoreTimer = setTimeout(giveUpStuckRestore, RESTORE_MS);
+  (restoreTimer as { unref?: () => void }).unref?.();
+}
+function restoreBackOnScreen() {
+  if (restoring) armRestoreTimer();
+}
+function giveUpStuckRestore() {
+  restoreTimer = null;
+  // Off screen (Apple's sheet is up, or the app is in the background): the next return to the front starts the clock again.
+  if (!restoring || AppState.currentState !== 'active' || Date.now() - restoreClock < RESTORE_MS) return;
+  restoreRun++;
+  restoring = null;
+  dropRestore?.();
+  dropRestore = null;
+  set({ busy: false });
 }
 
-async function doRestore(): Promise<RestoreResult> {
+export function restore(): Promise<RestoreResult> {
+  // A second tap while the first is still asking Apple gets the same answer, never a false "none found".
+  if (restoring) return restoring;
+  const run = ++restoreRun;
+  const dropped = new Promise<RestoreResult>(res => { dropRestore = () => res('failed'); });
+  const p = Promise.race([doRestore(() => run !== restoreRun), dropped]).finally(() => {
+    if (restoreRun !== run) return;
+    if (restoreTimer) clearTimeout(restoreTimer);
+    restoreTimer = null;
+    restoring = null;
+    dropRestore = null;
+  });
+  restoring = p;
+  armRestoreTimer();
+  return p;
+}
+
+async function doRestore(dropped: () => boolean): Promise<RestoreResult> {
   set({ busy: true, error: null });
   try {
     let seen = ++changes;
@@ -324,6 +379,7 @@ async function doRestore(): Promise<RestoreResult> {
     } catch {
       synced = false;
     }
+    if (dropped()) return 'failed'; // given up on while it waited: a newer Restore or check decides
     let yes = await owns();
     // Rule 41b, as refresh: a newer check or purchase started while this one waited, so this answer may be stale (an
     // "owned" from before a refund). Ask Apple again; only an answer nothing has overtaken changes access or the message.
@@ -335,6 +391,7 @@ async function doRestore(): Promise<RestoreResult> {
       const again = await owns();
       yes = again ?? (yes === false && decided === answeredAt ? false : null);
     }
+    if (dropped()) return 'failed';
     if (seen !== changes) return isPro() ? 'restored' : 'failed';
     if (yes) {
       grant();
@@ -349,7 +406,7 @@ async function doRestore(): Promise<RestoreResult> {
     }
     return 'failed';
   } finally {
-    set({ busy: false });
+    if (!dropped()) set({ busy: false });
   }
 }
 

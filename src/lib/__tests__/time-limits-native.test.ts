@@ -22,7 +22,14 @@ const mockIap = {
   requestPurchase: jest.fn(async () => undefined),
 };
 jest.mock('expo-iap', () => mockIap);
-jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+const mockAppState = { addEventListener: jest.fn(), currentState: 'active' as string };
+jest.mock('react-native', () => ({ AppState: mockAppState }));
+// The app coming back to the front (the listener the module registered last).
+const backOnScreen = () => {
+  mockAppState.currentState = 'active';
+  const calls = mockAppState.addEventListener.mock.calls as unknown as [string, (s: string) => void][];
+  calls[calls.length - 1][1]('active');
+};
 jest.mock('expo-secure-store', () => ({
   getItemAsync: async () => {
     const h = mockKeychain.readHold;
@@ -73,6 +80,8 @@ beforeEach(() => {
   mockKeychain.readHold = null;
   mockKeychain.writeHold = null;
   mockFileHold.write = null;
+  mockAppState.currentState = 'active';
+  mockIap.restorePurchases.mockImplementation(async () => undefined);
   for (const f of Object.values(mockIap)) if (typeof f === 'function') (f as jest.Mock).mockClear();
   mockIap.initConnection.mockImplementation(async () => true);
   mockIap.getAvailablePurchases.mockImplementation(async () => []);
@@ -165,4 +174,85 @@ test('a price fetch that never answers shows the price as unavailable after the 
   await wait(16_000);
   await l;
   expect(p._state().product).toBe('failed');
+});
+
+describe('Codex read 2026-11-28', () => {
+  // (3) No remembered copy, and Apple's "owned" comes just after the limit: Pro is asked for again, never left off.
+  test('a check that got no answer in time is asked again when the Pro screen opens', async () => {
+    const late = hold<unknown[]>();
+    mockIap.getAvailablePurchases.mockImplementationOnce(() => late.promise);
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const p = load();
+    const s = p.startPro();
+    await wait(16_000);
+    await s;
+    late.release(owned); // just too late: dropped
+    await wait(100);
+    expect(p.isPro()).toBe(false);
+    await p.checkIfUnsure(); // the Pro screen opens
+    expect(p.isPro()).toBe(true);
+  });
+
+  test('...and a minute later even if the Pro screen is never opened', async () => {
+    mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise<unknown[]>(() => {}));
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const p = load();
+    const s = p.startPro();
+    await wait(16_000);
+    await s;
+    expect(p.isPro()).toBe(false);
+    await wait(61_000);
+    expect(p.isPro()).toBe(true);
+  });
+
+  test('a check that did get an answer is not asked again by the Pro screen', async () => {
+    const p = load();
+    await p.startPro();
+    const asked = mockIap.getAvailablePurchases.mock.calls.length;
+    await p.checkIfUnsure();
+    expect(mockIap.getAvailablePurchases.mock.calls.length).toBe(asked);
+  });
+
+  // (1) The lookup inside restorePurchases() never answers after the sign-in: the buttons work again, and a new
+  // Restore is a fresh call whose answer the old one cannot undo.
+  test('a Restore stuck after the sign-in frees the buttons, and a second Restore is a fresh call', async () => {
+    const p = load();
+    await p.startPro();
+    const stuck = hold<undefined>();
+    mockIap.restorePurchases.mockImplementationOnce(() => stuck.promise);
+    const first = p.restore();
+    expect(p.restore()).toBe(first); // a second tap meanwhile shares it
+    expect(p._state().busy).toBe(true);
+    await wait(61_000);
+    expect(p._state().busy).toBe(false);
+    expect(await first).toBe('failed');
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const second = p.restore();
+    expect(second).not.toBe(first);
+    expect(await second).toBe('restored');
+    expect(mockIap.restorePurchases).toHaveBeenCalledTimes(2);
+    mockIap.getAvailablePurchases.mockImplementation(async () => []);
+    stuck.release(undefined); // the first call answers at last, now saying "not owned"
+    await wait(100);
+    expect(p.isPro()).toBe(true);
+    expect(p._state().busy).toBe(false);
+  });
+
+  test("Apple's sign-in sheet has no time limit: the clock starts again when the app is back on screen", async () => {
+    const p = load();
+    await p.startPro();
+    const signIn = hold<undefined>();
+    mockIap.restorePurchases.mockImplementationOnce(() => signIn.promise);
+    const r = p.restore();
+    mockAppState.currentState = 'inactive'; // the sheet is up
+    await wait(90_000); // a slow sign-in
+    expect(p._state().busy).toBe(true);
+    backOnScreen();
+    await wait(1000);
+    expect(p._state().busy).toBe(true); // not dropped the moment the person comes back
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned); // signed in to the account that bought it
+    signIn.release(undefined);
+    expect(await r).toBe('restored');
+    expect(p.isPro()).toBe(true);
+  });
 });

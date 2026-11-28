@@ -5,14 +5,15 @@ import { AccessibilityInfo, View } from 'react-native';
 
 import { notify } from '@/components/confirm';
 import { Body, Button, Card, H2, Muted, Screen } from '@/components/ui';
-import { buy, FREE_FOREVER, loadPrice, PRO_FEATURES, restore, usePro } from '@/lib/pro';
+import { buy, checkIfUnsure, FREE_FOREVER, loadPrice, PRO_FEATURES, restore, usePro } from '@/lib/pro';
 
 export default function Pro() {
   const p = usePro();
   // VoiceOver hears a purchase problem as soon as it appears (rule 41l).
   useEffect(() => { if (p.error) AccessibilityInfo.announceForAccessibility(p.error); }, [p.error]);
   // Every time the screen opens: the App Store's current price, never one remembered from earlier (rule 43bj).
-  useEffect(() => { void loadPrice(); }, []);
+  // And whether Pro is owned, if the last check got no answer (an "owned" that came too late is asked for again).
+  useEffect(() => { void loadPrice(); void checkIfUnsure(); }, []);
 
   const onRestore = async () => {
     const r = await restore();
