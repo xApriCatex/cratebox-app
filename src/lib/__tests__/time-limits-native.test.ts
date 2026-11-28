@@ -256,3 +256,43 @@ describe('Codex read 2026-11-28', () => {
     expect(p.isPro()).toBe(true);
   });
 });
+
+// Codex re-read 2026-11-28 (run 20261128-054744): two races left after the Restore and re-check fixes.
+test('a dropped Restore whose lookup answers late never throws away a newer check\'s "owned"', async () => {
+  const p = load();
+  await p.startPro(); // free
+  const signIn = hold<void>();
+  const restoreLookup = hold<unknown[]>();
+  mockIap.restorePurchases.mockImplementation(() => signIn.promise.then(() => undefined));
+  mockIap.getAvailablePurchases.mockImplementation(() => restoreLookup.promise);
+  const r = p.restore();
+  await wait(50_000);
+  signIn.release(); // signed in; the lookup after it stalls
+  await wait(11_000); // 61 s on screen: the Restore is dropped while its lookup still waits
+  expect(await r).toBe('failed');
+  const newer = hold<unknown[]>();
+  mockIap.getAvailablePurchases.mockImplementation(() => newer.promise);
+  const check = p.refresh(); // the Pro screen asks again
+  restoreLookup.release([]); // the dropped Restore's lookup answers now
+  await wait(100);
+  newer.release(owned); // the newer check: this account owns Pro
+  await wait(100);
+  await check;
+  expect(p.isPro()).toBe(true);
+});
+
+test('an older check answering "not owned" never clears an Ask to Buy wait that started after it', async () => {
+  const p = load();
+  await p.startPro(); // free
+  const older = hold<unknown[]>();
+  mockIap.getAvailablePurchases.mockImplementation(() => older.promise);
+  const check = p.refresh();
+  mockIap.requestPurchase.mockImplementation(async () => { throw Object.assign(new Error('deferred'), { code: 'deferred' }); });
+  await p.buy(); // Ask to Buy: the request is with the family organiser
+  expect(p._state().status).toBe('waiting');
+  older.release([]); // the check from before the purchase request answers "not owned"
+  await wait(100);
+  await check;
+  expect(p._state().status).toBe('waiting');
+  expect(p._state().busy).toBe(false);
+});

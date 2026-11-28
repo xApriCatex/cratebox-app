@@ -93,6 +93,8 @@ const live = (p: object) => !(p as { revocationDateIOS?: number | null }).revoca
 /** Ask to Buy: the request is with the family organiser. Nothing unlocks until Apple reports the purchase itself. */
 function waiting() {
   if (state.status === 'owned') return;
+  // A newer fact than any check still in flight: an older "not owned" must not clear the wait and re-enable Buy (43fd).
+  changes++;
   set({ status: 'waiting', busy: false, error: WAITING });
 }
 
@@ -381,12 +383,16 @@ async function doRestore(dropped: () => boolean): Promise<RestoreResult> {
     }
     if (dropped()) return 'failed'; // given up on while it waited: a newer Restore or check decides
     let yes = await owns();
+    // Dropped while the lookup waited: it must not ask again either, since each new question would overrule a newer
+    // check's answer (a paying user's "owned" thrown away).
+    if (dropped()) return 'failed';
     // Rule 41b, as refresh: a newer check or purchase started while this one waited, so this answer may be stale (an
     // "owned" from before a refund). Ask Apple again; only an answer nothing has overtaken changes access or the message.
     // A re-ask that gets no answer keeps an earlier confirmed "not owned" if access has not changed since (no purchase
     // or refund landed in between), never an earlier "owned".
     const answeredAt = decided;
     for (let i = 0; i < 2 && seen !== changes; i++) {
+      if (dropped()) return 'failed';
       seen = ++changes;
       const again = await owns();
       yes = again ?? (yes === false && decided === answeredAt ? false : null);
