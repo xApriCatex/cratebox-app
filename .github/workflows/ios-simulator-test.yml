@@ -1,5 +1,6 @@
 # Robot run of the real Cratebox on a simulated iPhone: builds the app for the simulator and taps through the
-# first run, adding money out and money in, the quarter totals, Export, Pro's locked state, Settings and Privacy (e2e/).
+# first run (empty crate), three songs copied in, the library views, playing, a playlist, Pro's locked state, a restart and
+# deleting a song with its confirmation (e2e/).
 # By itself:  gh workflow run ios-simulator-test.yml
 # It is also the first job of ios-testflight.yml: nothing is signed or sent to TestFlight unless this passed.
 # Method: App Pipeline/PLAYBOOK-qa.md.
