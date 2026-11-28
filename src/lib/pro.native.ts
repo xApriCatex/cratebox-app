@@ -350,8 +350,9 @@ export function restore(): Promise<RestoreResult> {
   // A second tap while the first is still asking Apple gets the same answer, never a false "none found".
   if (restoring) return restoring;
   const run = ++restoreRun;
-  const dropped = new Promise<RestoreResult>(res => { dropRestore = () => res(isPro() ? 'restored' : 'failed'); });
-  const p = Promise.race([doRestore(() => run !== restoreRun), dropped]).finally(() => {
+  const wasPro = isPro();
+  const dropped = new Promise<RestoreResult>(res => { dropRestore = () => res(found(wasPro)); });
+  const p = Promise.race([doRestore(() => run !== restoreRun, wasPro), dropped]).finally(() => {
     if (restoreRun !== run) return;
     if (restoreTimer) clearTimeout(restoreTimer);
     restoreTimer = null;
@@ -363,7 +364,13 @@ export function restore(): Promise<RestoreResult> {
   return p;
 }
 
-async function doRestore(dropped: () => boolean): Promise<RestoreResult> {
+/** No answer from Apple: "found" only if Pro came on during this Restore (a purchase landed meanwhile). Pro that was
+ * already on proves nothing about this Apple account, so it is "couldn't check". */
+function found(wasPro: boolean): RestoreResult {
+  return isPro() && !wasPro ? 'restored' : 'failed';
+}
+
+async function doRestore(dropped: () => boolean, wasPro: boolean): Promise<RestoreResult> {
   set({ busy: true, error: null });
   try {
     let seen = ++changes;
@@ -394,7 +401,7 @@ async function doRestore(dropped: () => boolean): Promise<RestoreResult> {
     }
     if (dropped()) return 'failed';
     if (yes === null) retrySoon(); // no answer in time: asked again in a minute, so a paid user is not left locked
-    if (seen !== changes) return isPro() ? 'restored' : 'failed';
+    if (seen !== changes) return found(wasPro);
     if (yes) {
       grant();
       return 'restored';
@@ -406,7 +413,7 @@ async function doRestore(dropped: () => boolean): Promise<RestoreResult> {
       else if (state.status === 'waiting') set({ status: 'free', error: null });
       return 'none';
     }
-    return isPro() ? 'restored' : 'failed'; // no answer, but Pro is on (a purchase landed meanwhile): say so
+    return found(wasPro);
   } finally {
     if (!dropped()) set({ busy: false });
   }

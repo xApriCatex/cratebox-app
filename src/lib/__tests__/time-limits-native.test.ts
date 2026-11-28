@@ -296,3 +296,17 @@ test('an older check answering "not owned" never clears an Ask to Buy wait that 
   expect(p._state().status).toBe('waiting');
   expect(p._state().busy).toBe(false);
 });
+
+test('Codex 2026-11-28: a Restore given up on while Pro was already on says "couldn\'t check", never "found"', async () => {
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  await wait(100);
+  expect(p.isPro()).toBe(true);
+  const stuck = hold<undefined>();
+  mockIap.restorePurchases.mockImplementationOnce(() => stuck.promise);
+  const r = p.restore();
+  await wait(61_000);
+  expect(await r).toBe('failed');
+  expect(p.isPro()).toBe(true);
+});
