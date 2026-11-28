@@ -1,0 +1,215 @@
+// QA sweep 2026-11-24: the paid unlock on the phone (C3, C4, H12), with a pretend App Store, keychain and file store.
+const SKU_ = 'cratebox.pro';
+const mockFiles = new Map<string, string>();
+const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false, hold: null as null | Promise<void> };
+const mockFileRefuse = { on: false };
+const mockIap = {
+  ErrorCode: { DeferredPayment: 'deferred', Pending: 'pending', UserCancelled: 'cancelled' },
+  initConnection: jest.fn(async () => true),
+  getAvailablePurchases: jest.fn(async (): Promise<unknown[]> => []),
+  finishTransaction: jest.fn(async () => undefined),
+  purchaseUpdatedListener: jest.fn(() => ({ remove() {} })),
+  purchaseErrorListener: jest.fn(() => ({ remove() {} })),
+  fetchProducts: jest.fn(async (): Promise<unknown[]> => []),
+  restorePurchases: jest.fn(async () => undefined),
+  requestPurchase: jest.fn(async () => undefined),
+};
+jest.mock('expo-iap', () => mockIap);
+jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: async () => { if (mockKeychain.refuseReads) throw new Error('keychain locked'); return mockKeychain.value; },
+  setItemAsync: async (_k: string, v: string) => {
+    if (mockKeychain.refuseWrites) throw new Error('keychain refused');
+    const h = mockKeychain.hold;
+    mockKeychain.hold = null;
+    if (h) await h;
+    mockKeychain.value = v;
+  },
+}));
+jest.mock('expo-file-system', () => {
+  class File {
+    path: string;
+    constructor(dir: { path: string } | string, name?: string) { this.path = typeof dir === 'string' ? dir : `${dir.path}/${name}`; }
+    get exists() { return mockFiles.has(this.path); }
+    create() { mockFiles.set(this.path, ''); }
+    delete() { mockFiles.delete(this.path); }
+    async write(s: string) { if (mockFileRefuse.on) throw new Error('disk refused'); mockFiles.set(this.path, s); }
+    async text() { return mockFiles.get(this.path) ?? ''; }
+    async move(to: File) { mockFiles.set(to.path, mockFiles.get(this.path)!); mockFiles.delete(this.path); this.path = to.path; }
+  }
+  class Directory { path = 'support'; exists = true; create() {} }
+  return { File, Directory };
+});
+jest.mock('../paths.native', () => {
+  const { Directory } = jest.requireMock('expo-file-system');
+  return { support: () => new Directory() };
+});
+// The offline launch schedules a retry a minute later; the tests end long before it, so it is not kept running.
+const realSetTimeout = global.setTimeout;
+beforeAll(() => {
+  jest.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+    ((ms ?? 0) >= 60_000 ? 0 : realSetTimeout(fn, ms))) as unknown as typeof setTimeout);
+});
+
+type Pro = typeof import('../pro.native');
+const load = (): Pro => { let m!: Pro; jest.isolateModules(() => { m = require('../pro.native'); }); return m; }; // eslint-disable-line @typescript-eslint/no-require-imports -- a fresh copy per launch
+const owned = [{ productId: SKU_, purchaseState: 'purchased' }];
+const settle = () => new Promise(r => setTimeout(r, 1200)); // the keychain's own retries wait up to ~0.9 s
+
+beforeEach(() => {
+  mockFiles.clear();
+  mockKeychain.value = null;
+  mockKeychain.refuseWrites = false;
+  mockKeychain.refuseReads = false;
+  mockKeychain.hold = null;
+  mockFileRefuse.on = false;
+  for (const f of Object.values(mockIap)) if (typeof f === 'function') (f as jest.Mock).mockClear();
+  mockIap.initConnection.mockImplementation(async () => true);
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  mockIap.fetchProducts.mockImplementation(async () => []);
+});
+
+test('C3: a purchase confirmed while the keychain refuses writes still unlocks on the next offline launch', async () => {
+  mockKeychain.refuseWrites = true;
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const first = load();
+  await first.startPro();
+  expect(first.isPro()).toBe(true);
+  await settle();
+  expect(mockKeychain.value).toBeNull(); // the keychain never took it
+  // Next launch: no signal at all.
+  mockIap.initConnection.mockImplementation(async () => false);
+  const second = load();
+  await second.startPro();
+  expect(second.isPro()).toBe(true);
+});
+
+test('C3: a refund saved to only one copy is not outvoted by the older "bought"', async () => {
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const a = load();
+  await a.startPro();
+  await settle();
+  mockKeychain.refuseWrites = true; // the refund reaches only the file copy
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  await a.refresh();
+  expect(a.isPro()).toBe(false);
+  await settle();
+  mockIap.initConnection.mockImplementation(async () => false);
+  const b = load();
+  await b.startPro();
+  expect(b.isPro()).toBe(false);
+});
+
+test('C4: a Restore that finds no purchase turns Pro off, so message and access agree', async () => {
+  mockKeychain.value = '1';
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  expect(p.isPro()).toBe(true);
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  expect(await p.restore()).toBe('none');
+  expect(p.isPro()).toBe(false);
+});
+
+test('C4: a slow Restore answer from before a refund never switches Pro back on', async () => {
+  const p = load();
+  await p.startPro();
+  expect(p.isPro()).toBe(false);
+  let release!: (v: unknown[]) => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { release = r; })); // Restore's question
+  const r = p.restore();
+  await new Promise(res => setTimeout(res, 0));
+  await p.refresh(); // a newer check: Apple says not owned (refunded)
+  release(owned); // the stale "owned" arrives late
+  expect(await r).toBe('none');
+  expect(p.isPro()).toBe(false);
+  await settle();
+  expect(mockKeychain.value ?? '').not.toMatch(/^1/);
+});
+
+test('H12: the price is asked for again each time, and a failed fetch keeps the last one', async () => {
+  const p = load();
+  mockIap.fetchProducts.mockImplementation(async () => [{ id: SKU_, displayPrice: '£4.99' }]);
+  await p.loadPrice();
+  expect(p._state().price).toBe('£4.99');
+  mockIap.fetchProducts.mockImplementation(async () => [{ id: SKU_, displayPrice: '£5.99' }]);
+  await p.loadPrice();
+  expect(p._state().price).toBe('£5.99');
+  mockIap.fetchProducts.mockImplementation(async () => { throw new Error('offline'); });
+  await p.loadPrice();
+  expect(p._state()).toMatchObject({ price: '£5.99', product: 'ready' });
+});
+
+describe('QA re-read 2026-11-24: the remembered purchase and late answers', () => {
+  test('a slow "bought" write never lands after the refund that followed it', async () => {
+    mockFileRefuse.on = true; // only the keychain takes writes
+    let release!: () => void;
+    mockKeychain.hold = new Promise(r => { release = r; }); // the first keychain write (the purchase) is slow
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const p = load();
+    await p.startPro();
+    mockIap.getAvailablePurchases.mockImplementation(async () => []);
+    await p.refresh(); // refunded
+    expect(p.isPro()).toBe(false);
+    release();
+    await settle();
+    await p._saved();
+    mockIap.initConnection.mockImplementation(async () => false);
+    const next = load();
+    await next.startPro();
+    expect(next.isPro()).toBe(false);
+  });
+
+  test('a purchase that reached only one of the two places is written again until both have it', async () => {
+    mockKeychain.refuseWrites = true;
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const p = load();
+    await p.startPro();
+    await settle();
+    expect(mockKeychain.value).toBeNull();
+    mockKeychain.refuseWrites = false;
+    // Offline at the next check: no fresh answer writes it, so only the retry of the half-saved answer can.
+    mockIap.getAvailablePurchases.mockImplementation(async () => { throw new Error('no signal'); });
+    await p.refresh();
+    await settle();
+    expect(mockKeychain.value ?? '').toMatch(/^1@/);
+    expect(p.isPro()).toBe(true);
+  });
+
+  test('a confirmed "not owned" from Restore is not thrown away by a check that got no answer', async () => {
+    mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+    const p = load();
+    await p.startPro();
+    expect(p.isPro()).toBe(true);
+    let release!: (v: unknown[]) => void;
+    mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { release = r; })); // Restore asks
+    mockIap.getAvailablePurchases.mockImplementation(async () => { throw new Error('no signal'); });
+    const r = p.restore();
+    await new Promise(res => setTimeout(res, 0));
+    await p.refresh(); // the app came back to the front: that check gets no answer
+    release([]); // Apple's answer to Restore: not owned (refunded)
+    expect(await r).toBe('none');
+    expect(p.isPro()).toBe(false);
+  });
+
+  test('a purchase reported with a revocation date never unlocks', async () => {
+    const p = load();
+    await p.startPro();
+    const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+    await onBought({ productId: SKU_, purchaseState: 'purchased', revocationDateIOS: 1_790_000_000_000 });
+    await new Promise(res => setTimeout(res, 0));
+    expect(p.isPro()).toBe(false);
+  });
+});
+
+test('43ch: the could-not-check message goes once the App Store answers "not owned"', async () => {
+  mockKeychain.refuseReads = true; // the keychain can't be read, so "nothing remembered" isn't known
+  mockIap.initConnection.mockImplementation(async () => false); // and no signal at launch
+  const m = load();
+  await m.startPro();
+  await settle();
+  expect(m._state().error).toBeTruthy();
+  mockIap.initConnection.mockImplementation(async () => true); // signal back: Apple says "not owned"
+  await m.refresh();
+  expect(m._state()).toMatchObject({ status: 'free', error: null });
+});

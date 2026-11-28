@@ -1,0 +1,273 @@
+// QA sweep 2026-11-24 (reports/qa-sweep-2026-11-24-cratebox.md): the scanner, the delete and the import, run against an
+// in-memory folder. Each test names the finding it pins down.
+import { deleteSongFile, fileVersion, importFromFiles, listedCount, scan } from '../importer.native';
+import type { Track } from '../library';
+import type { Tags } from '../tags';
+
+const mockFs = new Map<string, { size: number; mtime: number | null; body?: string }>();
+const mockPicked: string[] = [];
+jest.mock('expo-file-system', () => {
+  const join = (parts: unknown[]) => parts.map(p => (typeof p === 'string' ? p : (p as { path: string }).path)).filter(Boolean).join('/');
+  class File {
+    path: string;
+    constructor(...parts: unknown[]) { this.path = join(parts); }
+    get name() { return this.path.slice(this.path.lastIndexOf('/') + 1); }
+    get exists() { return mockFs.has(this.path); }
+    get size() { return mockFs.get(this.path)?.size ?? 0; }
+    get modificationTime() { return mockFs.get(this.path)?.mtime ?? null; }
+    open() { return { close() {} }; }
+    delete() { if (!mockFs.delete(this.path)) throw new Error('no such file'); }
+    async move(to: File) { const v = mockFs.get(this.path)!; mockFs.delete(this.path); mockFs.set(to.path, v); this.path = to.path; }
+    async copy(to: File) { mockFs.set(to.path, { ...mockFs.get(this.path)! }); }
+    async write() {}
+    async digest() { const v = mockFs.get(this.path); if (!v) throw new Error('no such file'); return `md5:${v.body ?? v.size}`; }
+    static async pickFileAsync() { return { canceled: false, result: mockPicked.map(p => new File(p)) }; }
+  }
+  class Directory {
+    path: string;
+    constructor(...parts: unknown[]) { this.path = join(parts); }
+    get name() { return this.path.slice(this.path.lastIndexOf('/') + 1); }
+    get exists() { return [...mockFs.keys()].some(k => k.startsWith(this.path + '/')); }
+    create() {}
+    delete() { for (const k of [...mockFs.keys()]) if (k.startsWith(this.path + '/')) mockFs.delete(k); }
+    list() {
+      const pre = this.path + '/';
+      const out = new Map<string, File | Directory>();
+      for (const k of mockFs.keys()) {
+        if (!k.startsWith(pre)) continue;
+        const rest = k.slice(pre.length);
+        const i = rest.indexOf('/');
+        if (i < 0) out.set(rest, new File(k)); else out.set(rest.slice(0, i) + '/', new Directory(pre + rest.slice(0, i)));
+      }
+      return [...out.values()];
+    }
+  }
+  return { File, Directory };
+});
+jest.mock('../paths.native', () => {
+  const { Directory } = jest.requireMock('expo-file-system');
+  return { music: () => new Directory('Music'), covers: () => new Directory('Covers') };
+});
+const mockTags = jest.fn<Promise<Tags>, [string]>();
+jest.mock('../tags', () => ({ readTags: (_h: unknown, name: string) => mockTags(name) }));
+const mockStore = { tracks: [] as Track[], playlists: [] as string[], failWrites: false };
+jest.mock('../store', () => ({
+  getData: () => mockStore,
+  libraryUnreadable: () => false,
+  applyScan: (put: Track[], gone: string[]) => {
+    if (mockStore.failWrites) throw new Error("Couldn't save the library");
+    mockStore.tracks = mockStore.tracks.filter(t => !gone.includes(t.id));
+    mockStore.playlists = mockStore.playlists.filter(id => !gone.includes(id));
+    for (const row of put) {
+      const i = mockStore.tracks.findIndex(t => t.id === row.id);
+      if (i < 0) mockStore.tracks.push(row); else mockStore.tracks[i] = row;
+    }
+  },
+}));
+
+const song: Track = {
+  id: 'old', file: 'a.wav', size: 100, mtime: 1, title: 'Old song', artist: 'Artist', albumArtist: null, album: 'Album',
+  trackNo: null, discNo: null, year: null, genre: null, duration: 180, art: null, playable: true,
+  addedAt: 1, plays: 9, lastPlayed: 50, rating: 5, tagsOk: true,
+};
+const good: Tags = { title: song.title, artist: song.artist, albumArtist: null, album: song.album,
+  trackNo: null, discNo: null, year: null, genre: null, duration: 180, cover: null, fromName: false };
+const failed: Tags = { ...good, title: 'renamed', artist: null, album: null, duration: null, fromName: true, readFailed: true };
+
+beforeEach(() => {
+  mockFs.clear();
+  mockPicked.length = 0;
+  mockStore.tracks = [{ ...song }];
+  mockStore.playlists = ['old'];
+  mockStore.failWrites = false;
+  mockTags.mockReset();
+  mockTags.mockResolvedValue(good);
+});
+
+describe('C1: delete checks the file is still the one confirmed', () => {
+  test('a different recording now at the path is not deleted', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song); // Delete offered
+    mockFs.set('Music/a.wav', { size: 300, mtime: 2 }); // replaced from a computer while the question was open
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+    expect(mockStore.tracks.map(t => t.id)).toEqual(['old']);
+  });
+
+  test('a song the library has since moved is not deleted by its old path', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    mockStore.tracks = [{ ...song, file: 'b.wav' }];
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
+
+  test('the confirmed, unchanged file is deleted and the song leaves the library', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    expect(await deleteSongFile(song, await fileVersion(song))).toBe('ok');
+    expect(mockFs.has('Music/a.wav')).toBe(false);
+    expect(mockStore.tracks).toEqual([]);
+  });
+
+  test('re-read: a scan that rewrote the song under the same id while the question was open stops the delete', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    mockFs.set('Music/a.wav', { size: 300, mtime: 2, body: 'B' }); // B copied over A
+    mockStore.tracks = [{ ...song, size: 300, mtime: 2 }]; // the scan kept the id for the new file
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
+
+  test('re-read: a different recording with the same size and date is still told apart by its contents', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1, body: 'A' });
+    const seen = await fileVersion(song);
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1, body: 'B' });
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
+
+  test('re-read: a file whose date is unknown is never deleted on trust', async () => {
+    mockStore.tracks = [{ ...song, mtime: null }];
+    mockFs.set('Music/a.wav', { size: 100, mtime: null });
+    const t = mockStore.tracks[0];
+    expect(await deleteSongFile(t, await fileVersion(t))).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
+});
+
+test('C5: a scan leaves non-audio files in Inbox alone and still moves songs out of it', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockFs.set('Music/Inbox/booklet.pdf', { size: 5, mtime: 1 });
+  mockFs.set('Music/Inbox/new.mp3', { size: 7, mtime: 1 });
+  expect(await scan()).toBe('ok');
+  expect(mockFs.has('Music/Inbox/booklet.pdf')).toBe(true);
+  expect(mockFs.has('Music/new.mp3')).toBe(true);
+});
+
+test('C2: a rename whose tag read fails just now keeps the song, then pairs it once readable', async () => {
+  mockFs.set('Music/renamed.wav', { size: 100, mtime: 1 });
+  mockTags.mockResolvedValueOnce(failed);
+  expect(await scan()).toBe('ok');
+  expect(mockStore.tracks).toHaveLength(1);
+  expect(mockStore.tracks[0]).toMatchObject({ id: 'old', plays: 9, rating: 5 });
+  expect(mockStore.playlists).toEqual(['old']);
+  expect(await scan()).toBe('ok'); // readable now
+  expect(mockStore.tracks).toHaveLength(1);
+  expect(mockStore.tracks[0]).toMatchObject({ id: 'old', file: 'renamed.wav', plays: 9, rating: 5 });
+  expect(mockStore.playlists).toEqual(['old']);
+});
+
+describe('H1: history goes only to the same recording', () => {
+  test('another recording copied over the same path is a new song', async () => {
+    mockFs.set('Music/a.wav', { size: 300, mtime: 2 });
+    mockTags.mockResolvedValue({ ...good, title: 'Replacement', artist: 'Someone else', duration: 300 });
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks).toHaveLength(1);
+    expect(mockStore.tracks[0]).toMatchObject({ file: 'a.wav', title: 'Replacement', plays: 0, rating: 0 });
+    expect(mockStore.tracks[0].id).not.toBe('old');
+    expect(mockStore.playlists).toEqual([]);
+  });
+
+  test('the same file with its title corrected in a tag editor keeps its history', async () => {
+    mockFs.set('Music/a.wav', { size: 104, mtime: 2 });
+    mockTags.mockResolvedValue({ ...good, title: 'Old Song (2019 mix)' });
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks[0]).toMatchObject({ id: 'old', title: 'Old Song (2019 mix)', plays: 9, rating: 5 });
+  });
+
+  test('a replaced file that cannot be read just now changes nothing until it can', async () => {
+    mockFs.set('Music/a.wav', { size: 300, mtime: 2 });
+    mockTags.mockResolvedValue(failed);
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks[0]).toMatchObject({ id: 'old', title: 'Old song', size: 100, plays: 9 });
+  });
+
+  test('two equally good copies after a move: the history is kept, on the same copy whatever the listing order', async () => {
+    for (const order of [['Two', 'Three'], ['Three', 'Two']]) {
+      mockFs.clear();
+      mockStore.tracks = [{ ...song, file: 'One/01.wav' }];
+      mockStore.playlists = ['old'];
+      for (const d of order) mockFs.set(`Music/${d}/01.wav`, { size: 100, mtime: 1 });
+      expect(await scan()).toBe('ok');
+      expect(mockStore.tracks).toHaveLength(2);
+      const kept = mockStore.tracks.filter(t => t.id === 'old');
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).toMatchObject({ file: 'Three/01.wav', plays: 9, rating: 5 });
+      expect(mockStore.playlists).toEqual(['old']);
+    }
+  });
+
+  test('re-read: correcting both the title and the artist in a tag editor keeps the history', async () => {
+    mockFs.set('Music/a.wav', { size: 108, mtime: 2 });
+    mockTags.mockResolvedValue({ ...good, title: 'Proper Title', artist: 'Proper Artist' });
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks[0]).toMatchObject({ id: 'old', title: 'Proper Title', plays: 9, rating: 5 });
+  });
+
+  test('re-read: renaming an untagged song keeps its history', async () => {
+    const untagged = { ...song, file: 'Old name.wav', title: 'Old name', artist: null, album: null, size: 200_000 };
+    mockStore.tracks = [untagged];
+    mockFs.set('Music/New name.wav', { size: 200_000, mtime: 1 });
+    mockTags.mockResolvedValue({ ...good, title: 'New name', artist: null, album: null, fromName: true });
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks).toHaveLength(1);
+    expect(mockStore.tracks[0]).toMatchObject({ id: 'old', file: 'New name.wav', plays: 9 });
+  });
+
+  test('re-read: a renamed song whose tags never read keeps its history when its exact size is not a coincidence', async () => {
+    mockStore.tracks = [{ ...song, file: 'x.wav', size: 300_000, tagsOk: false }];
+    mockFs.set('Music/y.wav', { size: 300_000, mtime: 1 });
+    mockTags.mockResolvedValue(failed);
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks).toHaveLength(1);
+    expect(mockStore.tracks[0]).toMatchObject({ id: 'old', plays: 9 });
+    expect(mockStore.playlists).toEqual(['old']);
+  });
+});
+
+test('Rebuild library: a failed re-read keeps the good tags instead of the file name', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockTags.mockResolvedValue(failed);
+  expect(await scan(true)).toBe('ok');
+  expect(mockStore.tracks[0]).toMatchObject({ id: 'old', title: 'Old song', tagsOk: true });
+});
+
+test('M6: a file whose bytes are not audio is listed as not playable', async () => {
+  mockStore.tracks = [];
+  mockFs.set('Music/notes.mp3', { size: 40, mtime: 1 });
+  mockTags.mockResolvedValue({ ...good, notAudio: true });
+  expect(await scan()).toBe('ok');
+  expect(mockStore.tracks[0]).toMatchObject({ file: 'notes.mp3', playable: false });
+});
+
+test('H11: a copied song the library could not take in is not reported as added', async () => {
+  mockStore.tracks = [];
+  mockFs.set('Elsewhere/new.mp3', { size: 7, mtime: 1 });
+  mockPicked.push('Elsewhere/new.mp3');
+  mockStore.failWrites = true;
+  const r = await importFromFiles();
+  expect(r).toMatchObject({ added: 1, outcome: 'failed' });
+  expect(mockFs.has('Music/new.mp3')).toBe(true);
+});
+
+test('re-read H11: a scan that finished but left the copy out (it could not be read yet) does not count it as listed', async () => {
+  // A missing old song of the same size makes the new copy a possible rename; its tags can't be read just now.
+  mockStore.tracks = [{ ...song, file: 'gone.mp3', size: 7 }];
+  mockFs.set('Elsewhere/new.mp3', { size: 7, mtime: 1 });
+  mockPicked.push('Elsewhere/new.mp3');
+  mockTags.mockResolvedValue(failed);
+  const r = await importFromFiles();
+  expect(r).toMatchObject({ added: 1, files: ['new.mp3'], outcome: 'ok', listed: 0 });
+  // Once it reads, the next scan lists it and the count follows.
+  mockTags.mockResolvedValue(good);
+  expect(await scan()).toBe('ok');
+  expect(listedCount(r.files)).toBe(1);
+});
+
+test('re-read H11: a normal import lists what it copied', async () => {
+  mockStore.tracks = [];
+  mockFs.set('Elsewhere/new.mp3', { size: 7, mtime: 1 });
+  mockPicked.push('Elsewhere/new.mp3');
+  const r = await importFromFiles();
+  expect(r).toMatchObject({ added: 1, outcome: 'ok', listed: 1 });
+});
