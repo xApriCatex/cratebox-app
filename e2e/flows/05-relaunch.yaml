@@ -1,0 +1,18 @@
+# Closed and opened again: every song and the playlist are still there (run.sh compares every song and playlist field
+# with what was stored before the app was closed).
+appId: app.cratebox
+name: Everything is kept after closing the app
+---
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Harbor Lights, .*"
+    timeout: 60000
+- assertVisible: "Saltmarsh Waltz, .*"
+- assertVisible: "Copper Kettle, .*"
+- takeScreenshot: 15-library-after-restart
+- tapOn: "Playlists"
+- extendedWaitUntil:
+    visible: "Night Drive, 1 song.*"
+    timeout: 20000
+- takeScreenshot: 16-playlists-after-restart

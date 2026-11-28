@@ -1,0 +1,27 @@
+# Delete, confirmed: the song and its file go, the other songs and the playlist stay (run.sh checks the folder and
+# the database).
+appId: app.cratebox
+name: Delete a song
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Copper Kettle, .*"
+    timeout: 60000
+- tapOn: "More for Copper Kettle"
+- extendedWaitUntil:
+    visible: "Delete from iPhone.*"
+    timeout: 15000
+- tapOn: "Delete from iPhone.*"
+- extendedWaitUntil:
+    visible: 'Delete "Copper Kettle"\?'
+    timeout: 15000
+- tapOn: "Delete"
+- extendedWaitUntil:
+    visible: "Deleted Copper Kettle"
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible: "More for Copper Kettle"
+    timeout: 20000
+- assertVisible: "Harbor Lights, .*"
+- assertVisible: "Saltmarsh Waltz, .*"
+- takeScreenshot: 19-after-delete

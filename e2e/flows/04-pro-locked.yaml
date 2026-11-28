@@ -1,0 +1,120 @@
+# Pro without a purchase: each Pro part (a colour theme, the library backup, smart playlists) says so and opens the
+# Pro screen. On the simulator there is no App Store to buy from: Get Pro and Restore must answer in words and leave
+# Pro off, never crash or unlock. run.sh then checks no song or playlist changed.
+appId: app.cratebox
+name: Pro locked without the App Store
+---
+- launchApp
+- repeat:
+    while:
+      visible: '(Sign in to Apple.Account|You must enter both your Apple.Account and password\.)'
+    times: 4
+    commands:
+      - tapOn: "Cancel"
+      - waitForAnimationToEnd:
+          timeout: 5000
+- extendedWaitUntil:
+    visible: "Harbor Lights, .*"
+    timeout: 60000
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Theme"
+    timeout: 15000
+- assertVisible: "Night · Pro"
+- assertVisible: "Check the music folder again, 3 songs"
+- takeScreenshot: 11-settings
+# A Pro theme opens the Pro screen and leaves the look as it was.
+- tapOn: "Night · Pro"
+- extendedWaitUntil:
+    visible: "What Pro adds"
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible: "Save a library backup.*"
+    timeout: 15000
+# The backup is Pro: a plain message, then the Pro screen. Restoring a backup stays free (not tapped: no file here).
+- tapOn: "Save a library backup.*"
+- extendedWaitUntil:
+    visible: 'Library backup is part of Cratebox Pro\..*'
+    timeout: 15000
+- tapOn: "OK"
+- extendedWaitUntil:
+    visible: "What Pro adds"
+    timeout: 15000
+- assertNotVisible: "Pro is on"
+- scrollUntilVisible:
+    element: "Free, with or without Pro"
+    direction: DOWN
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Restore purchase"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "Get Pro.*"
+- takeScreenshot: 12-pro
+# No App Store here: asking to buy must come back with Pro still off and the screen still working. Apple's own
+# "Sign in to Apple Account" box may come up over the app (Apple writes it with a non-breaking space, hence the dot);
+# Cancel it as a person without the account would.
+- tapOn: "Get Pro.*"
+- extendedWaitUntil:
+    visible: "(Sign in to Apple.Account|Couldn't reach the App Store.*|Waiting for the App Store.*|Get Pro.*)"
+    timeout: 30000
+- repeat:
+    while:
+      visible: '(Sign in to Apple.Account|You must enter both your Apple.Account and password\.)'
+    times: 4
+    commands:
+      - tapOn: "Cancel"
+      - waitForAnimationToEnd:
+          timeout: 5000
+- extendedWaitUntil:
+    visible: "(Get Pro.*|OK)"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "OK"
+    commands:
+      - tapOn: "OK"
+- extendedWaitUntil:
+    visible: "Get Pro.*"
+    timeout: 60000
+- assertNotVisible: "Pro is on"
+- takeScreenshot: 13-pro-after-buy
+- tapOn: "Restore purchase"
+- extendedWaitUntil:
+    visible: "(No purchase found|Couldn't check|Sign in to Apple.Account)"
+    timeout: 60000
+- repeat:
+    while:
+      visible: '(Sign in to Apple.Account|You must enter both your Apple.Account and password\.)'
+    times: 4
+    commands:
+      - tapOn: "Cancel"
+      - waitForAnimationToEnd:
+          timeout: 5000
+- extendedWaitUntil:
+    visible: "(No purchase found|Couldn't check)"
+    timeout: 60000
+- takeScreenshot: 14-pro-after-restore
+- tapOn: "OK"
+- assertNotVisible: "Pro is on"
+- assertVisible: "Get Pro.*"
+- back
+- extendedWaitUntil:
+    visible: "Theme"
+    timeout: 15000
+- back
+# Smart playlists are Pro too: + opens the Pro screen; ordinary playlists stay free.
+- extendedWaitUntil:
+    visible: "Playlists"
+    timeout: 15000
+- tapOn: "Playlists"
+- extendedWaitUntil:
+    visible: "New smart playlist"
+    timeout: 15000
+- assertVisible: 'Lists that fill themselves by your rules.*Part of Cratebox Pro\.'
+- tapOn: "New smart playlist"
+- extendedWaitUntil:
+    visible: "What Pro adds"
+    timeout: 15000
+- back

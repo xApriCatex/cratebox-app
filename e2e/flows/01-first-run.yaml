@@ -1,0 +1,17 @@
+# First launch from nothing: the empty library says what Cratebox plays and how to get music in.
+# run.sh then checks the app's own database holds no songs, and copies three songs into Cratebox's folder (as a
+# person would from a computer) for the next flows.
+appId: app.cratebox
+name: First run shows an empty crate
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible: "Your crate is empty"
+    timeout: 120000
+- assertVisible: "Import from Files"
+- assertVisible: "Cratebox plays the music files you own.*"
+- assertVisible: "Library"
+- assertVisible: "Playlists"
+- takeScreenshot: 01-empty-crate

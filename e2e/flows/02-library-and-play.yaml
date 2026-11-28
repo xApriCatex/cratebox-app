@@ -1,0 +1,69 @@
+# The three songs copied into Cratebox's folder appear with their own tags (title, artist, album), browse by album,
+# artist and folder, and one plays. Speed and Sleep are Pro: without Pro they open the Pro screen, and the song keeps
+# playing (playing stays free).
+appId: app.cratebox
+name: Songs copied in show up and play
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Harbor Lights, .*"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Saltmarsh Waltz, .*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "Copper Kettle, .*"
+    timeout: 30000
+# The second line is the artist and album read from inside the file, not guessed from its name.
+- assertVisible: "Harbor Lights, Ostrel Quay · Tidewater.*"
+- assertVisible: "Copper Kettle, Brindle Fen · Lantern Rows.*"
+- assertVisible: "Recently added"
+- takeScreenshot: 02-library-songs
+- tapOn: "Albums"
+- extendedWaitUntil:
+    visible: "Tidewater, Ostrel Quay"
+    timeout: 15000
+- assertVisible: "Lantern Rows, Brindle Fen"
+- takeScreenshot: 03-library-albums
+- tapOn: "Tidewater, Ostrel Quay"
+- extendedWaitUntil:
+    visible: "Saltmarsh Waltz, .*"
+    timeout: 15000
+- assertVisible: "Harbor Lights, .*"
+- assertNotVisible: "Copper Kettle, .*"
+- takeScreenshot: 04-album
+- back
+- extendedWaitUntil:
+    visible: "Folders"
+    timeout: 15000
+- tapOn: "Folders"
+- extendedWaitUntil:
+    visible: "Tidewater, .*2 songs.*"
+    timeout: 15000
+- takeScreenshot: 05-library-folders
+- tapOn: "Songs"
+- extendedWaitUntil:
+    visible: "Harbor Lights, .*"
+    timeout: 15000
+# Tapping a song plays it: the mini player names it, and the full player shows Pause (it is playing).
+- tapOn:
+    text: "Harbor Lights, .*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Now playing: Harbor Lights.*"
+    timeout: 20000
+- tapOn: "Now playing: Harbor Lights.*"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 20000
+- assertVisible: "Next song"
+- takeScreenshot: 06-now-playing
+# Sleep is Pro: the lock is said in words, and tapping it opens the Pro screen.
+- assertVisible: "Sleep, part of Cratebox Pro"
+- tapOn: "Sleep, part of Cratebox Pro"
+- extendedWaitUntil:
+    visible: "What Pro adds"
+    timeout: 15000
+- assertVisible: "Sleep timer: stop after some minutes.*"
+- assertNotVisible: "Pro is on"
+- takeScreenshot: 07-pro-from-sleep

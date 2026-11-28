@@ -1,0 +1,195 @@
+#!/bin/bash
+# Robot run of the real Cratebox on a simulated iPhone (App Pipeline/PLAYBOOK-qa.md).
+#   e2e/run.sh <path to the built .app> [output folder]
+# Needs: Xcode, Maestro on PATH, python3 with Pillow.
+set -uo pipefail
+RUN_STARTED="$(date '+%Y-%m-%d %H:%M:%S')"  # the app log is read from here, however long the run takes
+APP="$1"
+OUT="${2:-e2e-out}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BUNDLE=app.cratebox
+# Nothing from an earlier run may be measured as if it were this one's.
+rm -rf "$OUT"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+touch "$OUT/.started"
+export MAESTRO_CLI_NO_ANALYTICS=1
+export MAESTRO_DISABLE_UPDATE_CHECK=true
+export MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
+export MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
+
+# The newest iOS the Mac has, on a large ordinary iPhone.
+UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)["devices"]
+best = None
+for runtime, devs in d.items():
+    m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+    if not m:
+        continue
+    ver = (int(m.group(1)), int(m.group(2)))
+    for x in devs:
+        n = x["name"]
+        if not n.startswith("iPhone"):
+            continue
+        rank = (ver, "Pro Max" in n, "Pro" in n, n)
+        if best is None or rank > best[0]:
+            best = (rank, x["udid"], n, runtime)
+if not best:
+    sys.exit("no iPhone simulator on this Mac")
+print(best[1])
+print(best[2], best[3], file=sys.stderr)
+')
+test -n "$UDID" || exit 1
+echo "Simulator: $UDID"
+# The robot's keyboard types exactly what it is told (APP-CHECKLIST 43au). Set before the phone starts.
+xcrun simctl shutdown "$UDID" 2>/dev/null || true
+PREFS="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Preferences/com.apple.Preferences"
+for K in KeyboardAutocorrection KeyboardCheckSpelling KeyboardPrediction KeyboardShowPredictionBar KeyboardInlinePredictions; do
+  defaults write "$PREFS" "$K" -bool NO
+done
+xcrun simctl boot "$UDID" 2>/dev/null || true
+xcrun simctl bootstatus "$UDID" -b | tail -2
+xcrun simctl install "$UDID" "$APP" || exit 1
+NAME="$(basename "$APP" .app)"
+
+container() { xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null; }
+# The music folder (Documents, what the Files app shows as "Cratebox").
+docs() { local D; D="$(container)" || return 1; echo "$D/Documents"; }
+# The app's own database, read directly: the screen showing a song is not proof that anything was stored.
+db() {
+  local DATA
+  DATA="$(container)" || return 1
+  find "$DATA" -name cratebox.db -type f 2>/dev/null | head -1
+}
+# check_rows <what> <expected output> <sql>
+check_rows() {
+  local FILE GOT=""
+  for _ in $(seq 1 10); do
+    FILE="$(db)"
+    if [ -n "$FILE" ]; then
+      GOT="$(sqlite3 -readonly "$FILE" "$3" 2>&1 | tr '\n' ';')"
+      if [ "$GOT" = "$2" ]; then echo "Database: $1 (ok: $GOT)"; return 0; fi
+    fi
+    sleep 2
+  done
+  echo "FAILED: the app's database $1: got '${GOT:-no database file}', needed '$2'."
+  return 1
+}
+# What a Cancel, a Pro screen or a restart must never change: every song's identity, file and tags, and every
+# playlist with its songs in order (APP-CHECKLIST 43ao). Play counts are left out on purpose: a song that played
+# may count a play, which is the app working, not a change made by the tap under test.
+KEEP_Q1="select id, file, title, artist, album, track_no, duration, rating, playable from track order by id"
+KEEP_Q2="select id, name, items from playlist order by id"
+snapshot() { python3 "$HERE/check_same.py" dump "$(db)" "$OUT/$1.json" --query "$KEEP_Q1" --query "$KEEP_Q2"; }
+same_as() { python3 "$HERE/check_same.py" same "$(db)" "$OUT/$1.json" --query "$KEEP_Q1" --query "$KEEP_Q2"; }
+PLAYLIST_SQL="select p.name, json_array_length(p.items), (select title from track where id = json_extract(p.items, '\$[0]')) from playlist p"
+# has_file <path inside the music folder> yes|no
+has_file() {
+  local D; D="$(docs)" || { echo "FAILED: no music folder"; return 1; }
+  if [ -f "$D/$1" ]; then [ "$2" = yes ] && { echo "File: $1 is there (ok)"; return 0; }
+  else [ "$2" = no ] && { echo "File: $1 is gone (ok)"; return 0; }; fi
+  echo "FAILED: the file $1 should $([ "$2" = yes ] && echo be there || echo be gone)."; return 1
+}
+
+# The checkers judge hand-made samples first, including ones that must fail (APP-CHECKLIST 43ad).
+python3 "$HERE/check_same.py" --selftest || { echo "ROBOT RUN FAILED: check_same.py misjudged its samples"; exit 1; }
+python3 "$HERE/scan_log.py" --selftest || { echo "ROBOT RUN FAILED: scan_log.py misjudged its samples"; exit 1; }
+
+# The flows, in order (APP-CHECKLIST 43ag): every one must exist and run, and a flow file not in this list fails
+# the run, so a deleted or added flow can never vanish or slip in silently.
+FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete"
+SONGS_SQL="select title, artist, album, playable, cast(round(duration) as int) from track order by title"
+FAILED=0
+for X in "$HERE"/flows/*.yaml; do
+  case " $FLOWS " in *" $(basename "$X" .yaml) "*) ;; *) echo "FAILED: flow $(basename "$X") is not in the list in run.sh"; FAILED=1 ;; esac
+done
+for F in $FLOWS; do
+  FLOW="$HERE/flows/$F.yaml"
+  echo "==== $F ===="
+  if [ ! -f "$FLOW" ]; then echo "FAILED: flow $F.yaml is missing"; FAILED=1; continue; fi
+  case "$F" in
+    04-*) snapshot before-pro || FAILED=1 ;;
+    05-*) snapshot before-restart || FAILED=1 ;;
+    06a-*) snapshot before-delete-cancel || FAILED=1 ;;
+  esac
+  maestro --device "$UDID" test "$FLOW" \
+    --test-output-dir="$OUT/$F" --debug-output="$OUT/$F/debug" --flatten-debug-output \
+    --format=JUNIT --output="$OUT/$F.xml"
+  CODE=$?
+  if [ $CODE -ne 0 ]; then
+    FAILED=1
+    echo "FAILED: $F (exit $CODE)."
+    xcrun simctl io "$UDID" screenshot "$OUT/$F-at-failure.png" >/dev/null 2>&1 || true
+    python3 "$HERE/failure_report.py" "$OUT/$F" "$UDID" || true
+    PID="$(pgrep -f "\.app/$NAME\$" | head -1)"
+    if [ -n "$PID" ]; then
+      sample "$PID" 3 -file "$OUT/$F-where-the-app-stood.txt" 2>&1 | tail -2 || true
+    else
+      echo "The app was not running when the flow failed (processes with its name: $(pgrep -fl "$NAME" | head -3))."
+    fi
+    # 01 and 02 bring in the songs every later flow plays, lists and deletes: without them nothing else can pass.
+    case "$F" in
+      01-*|02-*) break ;;
+    esac
+    continue
+  fi
+  # What the app really stored after each flow.
+  case "$F" in
+    01-*)
+      check_rows "holds no songs on a first run" "0|0;" "select (select count(*) from track), (select count(*) from playlist)" || { FAILED=1; break; }
+      # Three songs copied into Cratebox's folder, as a person copies music in from a computer.
+      D="$(docs)" && [ -d "$D" ] || { echo "FAILED: no music folder in the app's data"; FAILED=1; break; }
+      python3 "$HERE/make_songs.py" "$D" || { FAILED=1; break; } ;;
+    02-*)
+      # Title, artist and album come from the tags inside each file; each is playable and 40 seconds long.
+      check_rows "lists the three songs with the tags inside their files" \
+        "Copper Kettle|Brindle Fen|Lantern Rows|1|40;Harbor Lights|Ostrel Quay|Tidewater|1|40;Saltmarsh Waltz|Ostrel Quay|Tidewater|1|40;" \
+        "$SONGS_SQL" || { FAILED=1; break; }
+      check_rows "keeps each song's place in the music folder" \
+        "Copper Kettle.wav;Tidewater/01 Harbor Lights.wav;Tidewater/02 Saltmarsh Waltz.wav;" \
+        "select file from track order by file" || FAILED=1 ;;
+    03-*)
+      check_rows "holds the one playlist with exactly the one song put on it" "Night Drive|1|Saltmarsh Waltz;" "$PLAYLIST_SQL" || FAILED=1 ;;
+    04-*)
+      # Looking at Pro and tapping its locked parts changes no song and no playlist, and nothing turned Pro on.
+      same_as before-pro || FAILED=1 ;;
+    05-*)
+      same_as before-restart || FAILED=1
+      check_rows "still holds the playlist after a restart" "Night Drive|1|Saltmarsh Waltz;" "$PLAYLIST_SQL" || FAILED=1 ;;
+    06a-*)
+      same_as before-delete-cancel || FAILED=1
+      has_file "Copper Kettle.wav" yes || FAILED=1 ;;
+    06-*)
+      check_rows "lists only the two songs not deleted" "Harbor Lights|Ostrel Quay|Tidewater|1|40;Saltmarsh Waltz|Ostrel Quay|Tidewater|1|40;" \
+        "$SONGS_SQL" || FAILED=1
+      check_rows "kept the playlist and its song" "Night Drive|1|Saltmarsh Waltz;" "$PLAYLIST_SQL" || FAILED=1
+      has_file "Copper Kettle.wav" no || FAILED=1
+      has_file "Tidewater/01 Harbor Lights.wav" yes || FAILED=1
+      has_file "Tidewater/02 Saltmarsh Waltz.wav" yes || FAILED=1 ;;
+  esac
+done
+
+# APP-CHECKLIST 43ai/43an: the app's own log never holds what the user typed (the playlist name). A log that could
+# not be collected, or is empty, proves nothing: it fails.
+if ! xcrun simctl spawn "$UDID" log show --start "$RUN_STARTED" --style compact \
+  --predicate "processImagePath CONTAINS \"$NAME\"" > "$OUT/app.log" 2> "$OUT/app-log-errors.txt"; then
+  echo "FAILED: collecting the app's log failed: $(head -c 300 "$OUT/app-log-errors.txt")"; FAILED=1
+fi
+grep -n -i -E "fatal|exception|crash" "$OUT/app.log" | tail -40 || true
+if [ ! -s "$OUT/app.log" ]; then echo "FAILED: the app log could not be read"; FAILED=1
+else python3 "$HERE/scan_log.py" "$OUT/app.log" "Night Drive" || FAILED=1; fi
+# Crash reports written since this run began (they can land a few seconds late).
+sleep 5
+CRASHES="$(find "$HOME/Library/Logs/DiagnosticReports" -type f -newer "$OUT/.started" -iname "*$NAME*" 2>/dev/null)"
+if [ -n "$CRASHES" ]; then
+  echo "The app CRASHED during the run:"; echo "$CRASHES"
+  FAILED=1
+  echo "$CRASHES" | while read -r C; do cp "$C" "$OUT"/ 2>/dev/null || true; done
+fi
+
+echo "==== screenshots ===="
+python3 "$HERE/check_shots.py" "$OUT" || FAILED=1
+xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true
+if [ $FAILED -ne 0 ]; then echo "ROBOT RUN FAILED"; exit 1; fi
+echo "ROBOT RUN PASSED"

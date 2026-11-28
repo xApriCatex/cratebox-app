@@ -1,0 +1,39 @@
+# A playlist made from a song's own menu (free, without limit): New playlist, a name, then the song goes on it.
+# run.sh then checks the database holds the playlist with exactly that one song.
+appId: app.cratebox
+name: Make a playlist and add a song
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Saltmarsh Waltz, .*"
+    timeout: 60000
+- tapOn: "More for Saltmarsh Waltz"
+- extendedWaitUntil:
+    visible: "Add to a playlist.*"
+    timeout: 15000
+- takeScreenshot: 08-song-menu
+- tapOn: "Add to a playlist.*"
+- extendedWaitUntil:
+    visible: "New playlist.*"
+    timeout: 15000
+- tapOn: "New playlist.*"
+- extendedWaitUntil:
+    visible: 'Give it a name\.'
+    timeout: 15000
+- inputText: "Night Drive"
+- tapOn: "Create"
+# Back on the library, the song is on the new playlist; the Playlists tab lists it with one song.
+- extendedWaitUntil:
+    notVisible: 'Give it a name\.'
+    timeout: 15000
+- tapOn: "Playlists"
+- extendedWaitUntil:
+    visible: "Night Drive, 1 song.*"
+    timeout: 20000
+- takeScreenshot: 09-playlists
+- tapOn: "Night Drive, 1 song.*"
+- extendedWaitUntil:
+    visible: "Saltmarsh Waltz, .*"
+    timeout: 15000
+- assertNotVisible: "Copper Kettle, .*"
+- takeScreenshot: 10-playlist

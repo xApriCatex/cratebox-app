@@ -1,0 +1,24 @@
+# Delete asks first; Cancel deletes nothing (run.sh checks the file and every song and playlist field are unchanged).
+appId: app.cratebox
+name: Delete cancelled keeps the song
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Copper Kettle, .*"
+    timeout: 60000
+- tapOn: "More for Copper Kettle"
+- extendedWaitUntil:
+    visible: "Delete from iPhone.*"
+    timeout: 15000
+- tapOn: "Delete from iPhone.*"
+- extendedWaitUntil:
+    visible: 'Delete "Copper Kettle"\?'
+    timeout: 15000
+- assertVisible: 'The file is removed from Cratebox on this iPhone and from every playlist\. This cannot be undone\.'
+- takeScreenshot: 17-delete-question
+- tapOn: "Cancel"
+- extendedWaitUntil:
+    notVisible: 'Delete "Copper Kettle"\?'
+    timeout: 15000
+- assertVisible: "Copper Kettle, .*"
+- takeScreenshot: 18-delete-cancelled
