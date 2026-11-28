@@ -133,6 +133,19 @@ describe('C1: delete checks the file is still the one confirmed', () => {
     expect(await deleteSongFile(t, await fileVersion(t))).toBe('changed');
     expect(mockFs.has('Music/a.wav')).toBe(true);
   });
+
+  test('43ff: a row rewritten while the fingerprint was being taken stops the delete', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    const { File } = jest.requireMock('expo-file-system');
+    const real = File.prototype.digest;
+    jest.spyOn(File.prototype, 'digest').mockImplementation(async function (this: unknown) {
+      mockStore.tracks = [{ ...song, file: 'b.wav' }]; // a scan or a restore landed during the wait
+      return real.call(this);
+    });
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
 });
 
 test('C5: a scan leaves non-audio files in Inbox alone and still moves songs out of it', async () => {

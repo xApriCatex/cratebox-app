@@ -332,13 +332,19 @@ export async function fileVersion(t: Track): Promise<FileVersion | null> {
  * and the file now matching that, contents included. Anything else is never deleted in its place.
  */
 export async function deleteSongFile(t: Track, seen: FileVersion | null): Promise<DeleteOutcome> {
-  const now = getData().tracks.find(x => x.id === t.id);
-  if (!now || now.file !== t.file || now.size !== t.size || now.mtime !== t.mtime) return 'changed';
+  const rowSame = () => {
+    const now = getData().tracks.find(x => x.id === t.id);
+    return !!now && now.file === t.file && now.size === t.size && now.mtime === t.mtime;
+  };
+  if (!rowSame()) return 'changed';
   const f = new File(music(), ...t.file.split('/'));
   if (!f.exists) return scan(); // already gone: the scan takes it out of the library
   if (!seen || seen.size !== t.size || (t.mtime != null && seen.mtime !== t.mtime)) return 'changed';
   const v = await fileVersion(t);
   if (!v || v.size !== seen.size || v.mtime !== seen.mtime || v.digest !== seen.digest) return 'changed';
+  // Rule 43ff: asked again after the wait for the fingerprint, right before the delete (a scan or a restore may have
+  // rewritten the song's row meanwhile).
+  if (!rowSame()) return 'changed';
   f.delete();
   return scan();
 }

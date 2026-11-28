@@ -44,9 +44,10 @@ jest.mock('../paths.native', () => {
   const { Directory } = jest.requireMock('expo-file-system');
   return { support: () => new Directory() };
 });
-// The offline launch schedules a retry a minute later; the tests end long before it, so it is not kept running.
+// The offline launch schedules a retry a minute later; the tests end long before it, so it is not kept running (set
+// again before each test: every spy is put back after each one, rule 43fj).
 const realSetTimeout = global.setTimeout;
-beforeAll(() => {
+beforeEach(() => {
   jest.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
     ((ms ?? 0) >= 60_000 ? 0 : realSetTimeout(fn, ms))) as unknown as typeof setTimeout);
 });

@@ -7,9 +7,34 @@ import { support } from './paths.native';
 
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+// Rule 43fc: a keychain or file call that never answers (the phone locked mid-call, say) counts as a failed one after
+// this long, so it can never hold the launch check, a purchase save or the next save behind it. The callers already
+// treat "could not read" and "not saved". (Plainbill's storage.native.ts.)
+export const LIMIT_MS = 6000;
+/** [work]'s answer, or [fallback] once it fails or has run past the limit; [gaveUp] tells it the caller has moved on. */
+function limited<T>(work: (gaveUp: () => boolean) => Promise<T>, fallback: T): Promise<T> {
+  let late = false;
+  const p = work(() => late);
+  return new Promise<T>(res => {
+    const t = setTimeout(() => {
+      late = true; // no further tries, and no late answer is used, once the caller has been answered
+      res(fallback);
+    }, LIMIT_MS);
+    (t as { unref?: () => void }).unref?.();
+    p.then(
+      v => { clearTimeout(t); res(v); },
+      () => { clearTimeout(t); res(fallback); },
+    );
+  });
+}
+
 /** The keychain value, null when there is none, or undefined when the keychain could not be read (after retries). */
-export async function readSecret(key: string): Promise<string | null | undefined> {
-  for (let i = 0; i < 3; i++) {
+export function readSecret(key: string): Promise<string | null | undefined> {
+  return limited(gaveUp => readTries(key, gaveUp), undefined);
+}
+
+async function readTries(key: string, gaveUp: () => boolean): Promise<string | null | undefined> {
+  for (let i = 0; i < 3 && !gaveUp(); i++) {
     try {
       return await SecureStore.getItemAsync(key);
     } catch {
@@ -19,11 +44,22 @@ export async function readSecret(key: string): Promise<string | null | undefined
   return undefined;
 }
 
+// The newest value asked for per key. A keychain write cannot be called back once the phone has it, so one that ran
+// out of time and then lands late is followed at once by the newest value again: an old answer never stays on top.
+const newest = new Map<string, string>();
+
 /** True once the keychain has it. */
-export async function writeSecret(key: string, value: string): Promise<boolean> {
-  for (let i = 0; i < 3; i++) {
+export function writeSecret(key: string, value: string): Promise<boolean> {
+  newest.set(key, value);
+  return limited(gaveUp => writeTries(key, value, gaveUp), false);
+}
+
+async function writeTries(key: string, value: string, gaveUp: () => boolean): Promise<boolean> {
+  for (let i = 0; i < 3 && !gaveUp(); i++) {
     try {
       await SecureStore.setItemAsync(key, value);
+      const now = newest.get(key);
+      if (gaveUp() && now !== undefined && now !== value) void writeSecret(key, now);
       return true;
     } catch {
       await pause(150 * (i + 1));
@@ -48,17 +84,15 @@ function unstamp(raw: string | null): { value: string; at: number } | null {
 
 const copyFile = (key: string) => new File(support(), `.${key}.saved`);
 
-async function readCopy(key: string): Promise<string | null | undefined> {
-  try {
+function readCopy(key: string): Promise<string | null | undefined> {
+  return limited(async () => {
     const f = copyFile(key);
     return f.exists ? await f.text() : null;
-  } catch {
-    return undefined;
-  }
+  }, undefined);
 }
 
-async function writeCopy(key: string, raw: string): Promise<boolean> {
-  try {
+function writeCopy(key: string, raw: string): Promise<boolean> {
+  return limited(async gaveUp => {
     const dir = support();
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     // A temporary name of its own per write: two writes in flight never share (and cut short) one temporary file.
@@ -66,11 +100,14 @@ async function writeCopy(key: string, raw: string): Promise<boolean> {
     if (tmp.exists) tmp.delete();
     tmp.create();
     await tmp.write(raw);
+    // Rule 43fc: a write that ran out of time never lands afterwards over a newer one.
+    if (gaveUp()) {
+      tmp.delete();
+      return false;
+    }
     await tmp.move(copyFile(key), { overwrite: true });
     return true;
-  } catch {
-    return false;
-  }
+  }, false);
 }
 
 /** Saves a value in both places. 'both' when each has it, 'one' when only one took it, 'none' when neither did. */

@@ -96,13 +96,30 @@ function waiting() {
   set({ status: 'waiting', busy: false, error: WAITING });
 }
 
+// Rule 43fc: an App Store question that never answers counts as "no answer" after this long, so Pro is never left
+// on "checking" or a button on "busy"; its late answer is dropped (the next check, every foreground, asks again).
+// The purchase sheet and Restore's Apple ID sign-in have no limit: the person is answering Apple there.
+export const STORE_MS = 15_000;
+function soon<T, F>(p: Promise<T>, fallback: F, ms = STORE_MS): Promise<T | F> {
+  return new Promise<T | F>(res => {
+    const t = setTimeout(() => res(fallback), ms);
+    (t as { unref?: () => void }).unref?.();
+    p.then(
+      v => { clearTimeout(t); res(v); },
+      () => { clearTimeout(t); res(fallback); },
+    );
+  });
+}
+
 const isPending = (code: unknown) => !!iap && (code === iap.ErrorCode.DeferredPayment || code === iap.ErrorCode.Pending);
 
 /** Asks StoreKit whether this Apple account owns Pro. True/false, or null when StoreKit could not answer. */
 async function owns(): Promise<boolean | null> {
   if (!iap) return null;
   try {
-    const owned = (await iap.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true }))
+    const listed = await soon(iap.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true }), null);
+    if (!listed) return null;
+    const owned = listed
       .filter(p => p.productId === SKU && p.purchaseState !== 'pending' && live(p));
     // A purchase whose finish failed earlier is finished here; finishing one twice is harmless.
     for (const p of owned) void iap.finishTransaction({ purchase: p, isConsumable: false }).catch(() => undefined);
@@ -146,7 +163,12 @@ export async function refresh() {
     return;
   }
   const yes = await owns();
-  if (yes === null) unasked();
+  if (yes === null) {
+    unasked();
+    // No answer (or none in time, 43fc): access stays as it is, but the wait for a first answer ends.
+    if (state.status === 'checking') set({ status: 'free', error: keychainFailed ? CHECK_FAILED : state.error });
+    return;
+  }
   // Rule 41b: an answer to an older question never overrules a newer one, a "yes" no more than a "no".
   if (seen !== changes) return;
   if (yes) return grant();
@@ -155,7 +177,7 @@ export async function refresh() {
   if (yes === false && state.status === 'owned') {
     // A refund or revoked family share removes it from the list: only then do we lock again.
     revoke();
-  } else if (state.status === 'checking') set({ status: 'free', error: yes === null && keychainFailed ? CHECK_FAILED : state.error });
+  } else if (state.status === 'checking') set({ status: 'free' });
   // Rule 43ch: a definite "not owned" settles the "couldn't check" message it was about; other messages stay.
   if (yes === false && state.error === CHECK_FAILED) set({ error: null });
 }
@@ -207,7 +229,7 @@ function connect(): Promise<boolean> {
     const attempt = (async () => {
       try {
         // A store that refuses its listeners counts as no store (never a connection that stays broken for good).
-        return listen(kit) && (await kit.initConnection()) !== false;
+        return listen(kit) && (await soon(kit.initConnection(), false)) !== false;
       } catch {
         return false;
       }
@@ -252,7 +274,7 @@ async function fetchPrice() {
   const failed = () => set({ product: state.price ? 'ready' : 'failed' });
   if (!(await connect()) || !iap) return failed();
   try {
-    const found = ((await iap.fetchProducts({ skus: [SKU], type: 'in-app' })) ?? []) as { id: string; displayPrice: string }[];
+    const found = ((await soon(iap.fetchProducts({ skus: [SKU], type: 'in-app' }), null)) ?? []) as { id: string; displayPrice: string }[];
     const p = found.find(f => f.id === SKU);
     if (p) set({ price: p.displayPrice, product: 'ready' });
     else failed();
