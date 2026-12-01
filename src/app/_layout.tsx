@@ -33,7 +33,6 @@ function useHeaderButtons(accent: string) {
     );
   return { playlist: icon('playlist'), smart: icon('smart'), smartEdit: word('smart-edit'), addSongs: word('add-songs') };
 }
-
 export default function RootLayout() {
   const c = useC();
   const hb = useHeaderButtons(c.accent);

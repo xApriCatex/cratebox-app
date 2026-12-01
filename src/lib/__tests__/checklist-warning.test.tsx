@@ -3,16 +3,20 @@ import type { ReactNode } from 'react';
 import { Text } from 'react-native';
 
 import RootLayout from '../../app/_layout';
+import NotFound from '../../app/+not-found';
+import QueuePage from '../../app/queue';
+import SmartEdit from '../../app/smart-edit';
 import { Missing } from '../../components/detail';
 import { createPlaylist } from '../store';
 
 const mockRoute: { name: string; page: () => ReactNode; busy: boolean } = {
-  name: 'queue', page: () => <Text>Queue is empty</Text>, busy: false,
+  name: 'queue', page: () => <QueuePage />, busy: false,
 };
 jest.mock('expo-router', () => ({
   DefaultTheme: { colors: {} }, DarkTheme: { colors: {} },
   ThemeProvider: ({ children }: { children: ReactNode }) => children,
   router: { replace: jest.fn() },
+  useLocalSearchParams: () => ({}),
   Stack: Object.assign(
     ({ screenLayout }: { screenLayout?: (p: { children: ReactNode; options: object; route: object }) => ReactNode }) => {
       const children = mockRoute.page();
@@ -31,31 +35,52 @@ jest.mock('../importer', () => ({
   invalidateScan: jest.fn(),
 }));
 jest.mock('../player', () => ({ startPlayer: jest.fn() }));
-jest.mock('../pro', () => ({ startPro: jest.fn(), usePro: () => ({ pro: false }) }));
+jest.mock('../pro', () => ({ ...jest.requireActual('../pro-common'), startPro: jest.fn(), usePro: () => ({ pro: false }) }));
 jest.mock('../share', () => ({ sweepShares: jest.fn() }));
 jest.mock('../db', () => {
-  const db = { refuse: true };
+  const db = { refuse: true, readRefused: true };
   const write = () => { if (db.refuse) throw new Error('disk full'); };
-  return { db, loadAll: () => jest.requireActual('../model').blank(), loadProblem: () => 0, putPlaylist: write, checkWritable: write };
+  const loadAll = () => {
+    if (db.readRefused) throw new Error('library unavailable');
+    return jest.requireActual('../model').blank();
+  };
+  return { db, loadAll, loadProblem: () => 0, putPlaylist: write, checkWritable: write };
 });
 
-test('43bm: the existing save warning follows a failed write to an empty or missing route, and Try again clears it', async () => {
+test('43bm: the existing save warning follows a failed write and an unread library to empty, missing and locked routes', async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   const db = jest.requireMock('../db').db;
   const route = await render(<RootLayout />);
+  const branches = [
+    { name: 'queue', page: () => <QueuePage />, text: /queue is empty/i },
+    { name: 'smart-edit', page: () => <SmartEdit />, text: /smart playlists are part of/i },
+    { name: '+not-found', page: () => <NotFound />, text: /page not found/i },
+    { name: 'playlist/[id]', page: () => <Missing text="This playlist isn't here." />, text: /playlist isn't here/i },
+    { name: 'settings', page: () => <Text>Settings</Text>, text: /^Settings$/ },
+  ];
+  async function checkRoutes(warning: RegExp) {
+    for (const { name, page, text } of branches) {
+      Object.assign(mockRoute, { name, page });
+      await route.rerender(<RootLayout />);
+      expect(screen.getByText(text)).toBeOnTheScreen();
+      expect(screen.getByText(warning)).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeOnTheScreen();
+    }
+  }
+  await checkRoutes(/couldn't open your library/i);
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.getByText(/couldn't open your library/i)).toBeOnTheScreen();
+  db.readRefused = false;
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.queryByText(/couldn't open your library/i)).toBeNull();
   await act(() => { expect(() => createPlaylist('Road')).toThrow(/couldn't save/i); });
-  expect(screen.getByText(/couldn't save/i)).toBeOnTheScreen();
-  mockRoute.name = 'playlist/[id]';
-  mockRoute.page = () => <Missing text="This playlist isn't here." />;
-  await route.rerender(<RootLayout />);
-  expect(screen.getByText("This playlist isn't here.")).toBeOnTheScreen();
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeOnTheScreen();
+  await checkRoutes(/couldn't save/i);
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.getByText(/couldn't save/i)).toBeOnTheScreen();
   db.refuse = false;
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.queryByText(/couldn't save/i)).toBeNull();
-});
+}, 20_000);
 
 test('43bs: a later folder scan puts a missing screen back into loading until it answers', async () => {
   mockRoute.page = () => <Missing text="This album isn't here." />;

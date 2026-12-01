@@ -289,8 +289,8 @@ const canQueue = (id: string) => {
 };
 export const playNext = (id: string) => canQueue(id) && apply(Q.playNext(queue(), id));
 export const addToQueue = (id: string) => canQueue(id) && apply(Q.addToQueue(queue(), id));
-export const removeAt = (i: number) => apply(Q.removeAt(queue(), i));
-export const moveInQueue = (from: number, to: number) => apply(Q.move(queue(), from, to));
+export const removeAt = (i: number, shown = queue()) => shown === queue() && apply(Q.removeAt(shown, i));
+export const moveInQueue = (from: number, to: number, shown = queue()) => shown === queue() && apply(Q.move(shown, from, to));
 export const jumpTo = (i: number) => { const skip = i !== queue().at ? skipIfMoved() : () => {}; if (apply(Q.goTo(queue(), i), true)) skip(); };
 export const setShuffle = (on: boolean) => apply(Q.setShuffle(queue(), on, Math.random, mix()));
 /** Empties Up Next in one tap; the playing song carries on. */

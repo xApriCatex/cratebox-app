@@ -22,8 +22,8 @@ export const CANT_QUEUE = "This song can't be played on iPhone, so it wasn't add
 const canQueue = (id: string) => { if (playableIds([id]).length) return true; setFlash(CANT_QUEUE); return false; };
 export const playNext = (id: string) => canQueue(id) && apply(Q.playNext(queue(), id));
 export const addToQueue = (id: string) => canQueue(id) && apply(Q.addToQueue(queue(), id));
-export const removeAt = (i: number) => apply(Q.removeAt(queue(), i));
-export const moveInQueue = (from: number, to: number) => apply(Q.move(queue(), from, to));
+export const removeAt = (i: number, shown = queue()) => shown === queue() && apply(Q.removeAt(shown, i));
+export const moveInQueue = (from: number, to: number, shown = queue()) => shown === queue() && apply(Q.move(shown, from, to));
 export const jumpTo = (i: number) => apply(Q.goTo(queue(), i));
 export const setShuffle = (on: boolean) => apply(Q.setShuffle(queue(), on, Math.random, mix()));
 export const clearUpcoming = (shown: Q.Queue) => shown === queue() && apply(Q.clearUpcoming(shown));

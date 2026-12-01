@@ -40,3 +40,13 @@ test('43di: the library snapshot has one writer after initial loading', () => {
   expect(assignments).toEqual(['  data = { ...data, ...next };']);
   expect(source).toMatch(/function commit\(next: Partial<Data>\) \{\s*const previous = data;\s*data = /);
 });
+
+test('43bp: a preview batch that fails halfway leaves the complete pre-write snapshot', () => {
+  const raw = JSON.stringify(blank());
+  entries.set(KEY, raw);
+  expect(() => db.batch(() => {
+    db.putSetting('position', 23);
+    throw new Error('second step refused');
+  })).toThrow('second step refused');
+  expect(entries.get(KEY)).toBe(raw);
+});

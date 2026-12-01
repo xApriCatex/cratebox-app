@@ -39,9 +39,9 @@ export default function QueuePage() {
           ) : null}
           <SongRow t={t} onPress={() => { attempt(() => P.jumpTo(i), "Couldn't play"); }}
             extra={i === q.at ? [] : [
-              ...(i > q.at + 1 ? [{ label: 'Move up', run: () => { attempt(() => P.moveInQueue(i, i - 1)); } }, { label: 'Play next', replaces: true, run: () => { attempt(() => P.moveInQueue(i, q.at + 1)); } }] : []),
-              ...(i < last ? [{ label: 'Move down', run: () => { attempt(() => P.moveInQueue(i, i + 1)); } }] : []),
-              { label: 'Remove from queue', run: () => { attempt(() => P.removeAt(i)); } },
+              ...(i > q.at + 1 ? [{ label: 'Move up', run: () => { attempt(() => P.moveInQueue(i, i - 1, q)); } }, { label: 'Play next', replaces: true, run: () => { attempt(() => P.moveInQueue(i, q.at + 1, q)); } }] : []),
+              ...(i < last ? [{ label: 'Move down', run: () => { attempt(() => P.moveInQueue(i, i + 1, q)); } }] : []),
+              { label: 'Remove from queue', run: () => { attempt(() => P.removeAt(i, q)); } },
             ]} />
         </>
       )} />

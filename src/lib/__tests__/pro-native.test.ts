@@ -216,10 +216,11 @@ test('43bu: a confirmed refund overwrites a bought copy that could not be read o
   expect([...mockFiles.values()]).toEqual([expect.stringMatching(/^0@/)]);
 });
 
-test('43dn: a move failure leaves the only durable unlock readable on the next offline launch', async () => {
+test.each(['write', 'move'])('43dn: a %s failure leaves the only durable unlock readable on the next offline launch', async step => {
   mockFiles.set('support/.pro.saved', '1@123');
   mockKeychain.refuseWrites = true;
-  mockMoveRefuse.on = true;
+  mockFileRefuse.on = step === 'write';
+  mockMoveRefuse.on = step === 'move';
   mockIap.getAvailablePurchases.mockResolvedValueOnce(owned);
   const first = load();
   await first.startPro();

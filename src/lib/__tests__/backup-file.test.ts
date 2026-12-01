@@ -1,9 +1,11 @@
 // QA sweep 2026-11-24: saving the library backup (H2, M2, L1), with the real share code and a pretend file system.
 import { backupName, saveBackupFile } from '../backup-file';
+import type { Track } from '../library';
 
 const mockShared: string[] = [];
-const mockWrite = { hold: null as null | Promise<void> };
+const mockWrite = { hold: null as null | Promise<void>, text: '' };
 const mockState = { pro: true, unreadable: false, damaged: 0 };
+const mockSavedTracks: Track[] = [];
 jest.mock('expo-file-system', () => {
   class Directory {
     exists = true;
@@ -15,7 +17,7 @@ jest.mock('expo-file-system', () => {
     uri = 'file:///cache/shares/backup.json';
     text = '';
     create() {}
-    async write(t: string) { this.text = t; if (mockWrite.hold) await mockWrite.hold; }
+    async write(t: string) { this.text = t; mockWrite.text = t; if (mockWrite.hold) await mockWrite.hold; }
   }
   return { Directory, File, Paths: { cache: 'cache' } };
 });
@@ -26,7 +28,8 @@ jest.mock('../store', () => ({
   libraryUnreadable: () => mockState.unreadable,
   libraryDamaged: () => mockState.damaged,
   // What an unreadable library looks like from outside: empty.
-  getSavedData: () => ({ tracks: [], playlists: [], smart: [] }),
+  getData: () => ({ tracks: [], playlists: [], smart: [] }),
+  getSavedData: () => ({ tracks: mockSavedTracks, playlists: [], smart: [] }),
 }));
 
 
@@ -60,6 +63,15 @@ test('M2: a refund that lands while the file is being written stops the share sh
 test('a normal save with Pro opens the share sheet', async () => {
   expect(await saveBackupFile()).toBe('shared');
   expect(mockShared).toHaveLength(1);
+});
+
+test('43bt: the backup carries the rating of a temporarily unavailable song', async () => {
+  mockSavedTracks.push({ id: 'old', file: 'old.m4a', title: 'Old song', rating: 4,
+    artist: null, albumArtist: null, album: null, duration: 180 } as Track);
+  try {
+    expect(await saveBackupFile()).toBe('shared');
+    expect(JSON.parse(mockWrite.text).songs).toEqual([expect.objectContaining({ file: 'old.m4a', rating: 4 })]);
+  } finally { mockSavedTracks.length = 0; }
 });
 
 test("L1: the file name carries the phone's own date, not UTC's", () => {
