@@ -50,6 +50,10 @@ export function isPro() {
 
 type SavedAnswer = { value: '1' | '0'; durable: boolean; complete: boolean };
 let latest: SavedAnswer | undefined;
+// A copy on this phone says, or might say (unreadable), "bought": only then does an unsaved "not bought" matter. For
+// someone who never bought, no copy at all already reads the same.
+let hadCopy = false;
+const mattersIfUnsaved = (a: SavedAnswer) => a.value === '1' || hadCopy;
 let saving: Promise<void> = Promise.resolve();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -57,7 +61,7 @@ function watchSave() {
   if (saveTimer !== undefined || state.saveWarning) return;
   saveTimer = setTimeout(() => {
     saveTimer = undefined;
-    if (latest && !latest.complete) set({ saveWarning: true });
+    if (latest && !latest.complete && mattersIfUnsaved(latest)) set({ saveWarning: true });
   }, 3000);
   (saveTimer as { unref?: () => void }).unref?.();
 }
@@ -72,7 +76,7 @@ function save(answer: SavedAnswer) {
     if (answer !== latest) return;
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     saveTimer = undefined;
-    set({ saveWarning: !answer.complete });
+    set({ saveWarning: !answer.complete && mattersIfUnsaved(answer) });
   });
   return saving;
 }
@@ -88,6 +92,8 @@ function applyAnswer(id: number, purchases: readonly Purchase[]) {
   const value = purchases.length ? '1' : '0';
   const answer: SavedAnswer = latest?.value === value ? latest : { value, durable: false, complete: false };
   latest = answer;
+  hadCopy ||= value === '1';
+  keychainFailed = false; // the App Store has answered: what the keychain held no longer decides anything
   const saved = save(answer);
   if (purchases.length) set({ status: 'owned', busy: false, error: null });
   else if (state.status !== 'free' || state.error === CHECK_FAILED)
@@ -205,7 +211,7 @@ function listen(kit: typeof IAP): boolean {
       const id = ++question;
       if (openedAt !== undefined && openedAt < answered && state.status === 'free') {
         const checked = await owns();
-        if (id < answered) return;
+        if (id < answered) { set({ busy: false }); return; }
         if (checked !== null) {
           set({ busy: false });
           await applyAnswer(id, checked);
@@ -265,6 +271,7 @@ export async function startPro() {
   // The remembered answer only fills the gap before the first check; anything newer wins.
   const cached = await recall(CACHE_KEY);
   keychainFailed = cached === undefined;
+  hadCopy ||= cached === undefined || cached === '1';
   // Rule 42a: a copy of the app built without the App Store part never unlocks, not even from a remembered purchase.
   if (cached === '1' && seen === answered && iap) set({ status: 'owned' });
   await refresh();

@@ -133,6 +133,7 @@ export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
 let running: Promise<ScanOutcome> | null = null;
 let again = false;
 let againFresh = false;
+let reruns = 0;
 let folderVersion = 0;
 let protectionVersion = 0;
 export function invalidateScan() { folderVersion++; }
@@ -148,6 +149,7 @@ export function scan(fresh = false): Promise<ScanOutcome> {
     return running;
   }
   protectionVersion = -1;
+  reruns = 3;
   setProgress({ busy: true, done: 0, total: 0 });
   running = (async () => {
     let outcome: ScanOutcome;
@@ -177,7 +179,9 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
   }
   const outdated = () => {
     const stale = folder !== folderVersion || library !== savedLibraryVersion();
-    if (stale && folder === folderVersion) again = true;
+    // Its own import, Inbox move or delete bumps the folder version too: look again now, a few times at most (a long
+    // copy into the folder starts its own scan once it settles). A rebuild cut short is still a rebuild.
+    if (stale && reruns > 0) { reruns--; again = true; againFresh ||= fresh; }
     return stale;
   };
   if (outdated()) return 'failed';
@@ -421,7 +425,8 @@ export async function deleteSongFile(t: Track, seen: FileVersion | null): Promis
   // rewritten the song's row meanwhile).
   if (!currentCheck() || !rowSame()) return 'changed';
   f.delete();
-  applyScan([], [t.id]);
+  // The file is gone: a library that couldn't be saved just now must not read as a delete that failed.
+  try { applyScan([], [t.id]); } catch (e) { console.warn('delete save', e); await scan(); return 'failed'; }
   return scan();
 }
 

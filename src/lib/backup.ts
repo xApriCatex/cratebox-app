@@ -100,11 +100,16 @@ export function restoreBackup(text: string, d: Pick<Data, 'tracks' | 'playlists'
   const trackKey = (t: Track) => looseKey({ title: t.title, artist: artistOf(t), album: t.album, duration: t.duration });
   const byFile = new Map<string, Track>();
   const byLoose = new Map<string, Track | null>();
+  const looseHidden = new Set<string>(); // keys only missing songs have had so far
   for (const t of d.tracks) {
     const k = trackKey(t);
     const fileKey = JSON.stringify([t.file, k]);
     if (!byFile.has(fileKey) || !t.unavailable) byFile.set(fileKey, t);
-    byLoose.set(k, byLoose.has(k) ? null : t);
+    // A copy in the folder comes before one that is missing; two of the same standing can't be told apart.
+    const prior = byLoose.get(k);
+    if (prior === undefined || (looseHidden.has(k) && !t.unavailable)) byLoose.set(k, t);
+    else if (looseHidden.has(k) || !t.unavailable) byLoose.set(k, null);
+    if (!t.unavailable) looseHidden.delete(k); else if (prior === undefined) looseHidden.add(k);
   }
   const match: (Track | undefined)[] = b.songs.map(s => {
     if (!s || typeof s !== 'object') return undefined;

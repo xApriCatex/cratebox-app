@@ -3,7 +3,7 @@
 import * as SQLite from 'expo-sqlite';
 
 import type { Smart, Track } from './library';
-import { checkData, type Data, type Playlist } from './model';
+import { checkData, type Data, isTrack, type Playlist } from './model';
 import { dirUri, support } from './paths.native';
 
 // Opened on the first read, not when this file loads: an open or upgrade that fails reaches the store's guarded read,
@@ -39,6 +39,8 @@ const MIGRATIONS = [
    ALTER TABLE track ADD COLUMN last_skipped INTEGER;
    ALTER TABLE track ADD COLUMN no_shuffle INTEGER NOT NULL DEFAULT 0;`,
   `CREATE TABLE unavailable_track (id TEXT PRIMARY KEY NOT NULL, json TEXT NOT NULL);`,
+  // A song row that could not be read, moved here whole when its file is added again: never erased, never in the way.
+  `CREATE TABLE set_aside (id TEXT NOT NULL, json TEXT NOT NULL);`,
 ];
 
 // [field on Track, column]
@@ -90,6 +92,8 @@ export function checkWritable() {
 }
 
 let problem = 0;
+// Song rows left out of the last read as damaged. Their file can be found again by a scan.
+let damagedSongs: Record<string, unknown>[] = [];
 /** How many stored rows couldn't be read when the app started (0 when all is well). */
 export const loadProblem = () => problem;
 
@@ -109,10 +113,27 @@ export function loadAll(): Data {
   const unavailable = d.getAllSync<{ json: string }>('SELECT json FROM unavailable_track').map(r => {
     try { return { ...JSON.parse(r.json), unavailable: true }; } catch { return null; }
   });
-  const tracks = [...d.getAllSync<Record<string, unknown>>('SELECT * FROM track').map(trackFrom), ...unavailable];
+  const rows = d.getAllSync<Record<string, unknown>>('SELECT * FROM track');
+  damagedSongs = rows.filter(r => !isTrack(trackFrom(r)));
+  const tracks = [...rows.map(trackFrom), ...unavailable];
   const { data, bad } = checkData({ tracks, playlists, smart, settings });
   problem = bad + unparsed;
   return data;
+}
+
+/** The id a damaged row has for this very file, so the song found again keeps its places on playlists. */
+export const damagedId = (t: Pick<Track, 'file' | 'size'>): string | undefined => {
+  const r = damagedSongs.find(x => x.file === t.file && x.size === t.size);
+  return typeof r?.id === 'string' && r.id ? r.id : undefined;
+};
+
+/** The damaged row holding this file or id moves aside as it is, or the healthy one could never be saved beside it. */
+function setAside(d: SQLite.SQLiteDatabase, t: Track) {
+  for (const r of damagedSongs) {
+    if (r.file !== t.file && r.id !== t.id) continue;
+    if (!d.runSync('DELETE FROM track WHERE id IS ? AND file IS ? AND added_at IS ?', r.id as string, r.file as string, r.added_at as number).changes) continue;
+    d.runSync('INSERT INTO set_aside (id, json) VALUES (?, ?)', String(r.id), JSON.stringify(r));
+  }
 }
 
 /** Adds or updates many songs in one go (a scan of hundreds of files is one write, not hundreds). */
@@ -125,6 +146,7 @@ export function putTracks(ts: readonly Track[]) {
         d.runSync('INSERT OR REPLACE INTO unavailable_track (id, json) VALUES (?, ?)', t.id, JSON.stringify(t));
         d.runSync('DELETE FROM track WHERE id = ?', t.id);
       } else {
+        setAside(d, t);
         d.runSync(PUT_TRACK, trackRow(t));
         d.runSync('DELETE FROM unavailable_track WHERE id = ?', t.id);
       }

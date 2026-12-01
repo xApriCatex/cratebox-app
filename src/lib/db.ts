@@ -8,6 +8,7 @@ const SAVE_FAILED = "Couldn't save: there's no room left in this browser. Nothin
 
 let problem = 0;
 export const loadProblem = () => problem;
+export const damagedId = (_t: Pick<Track, 'file' | 'size'>): string | undefined => undefined;
 
 function storage(): Storage | undefined {
   try { return globalThis.localStorage ?? undefined; } catch { return undefined; }

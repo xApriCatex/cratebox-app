@@ -21,7 +21,6 @@ export default function PlaylistPage() {
   const rows = useMemo(() => (p?.items ?? []).map((tid, at) => ({ t: byId.get(tid), at })).filter((r): r is { t: Track; at: number } => !!r.t), [p, byId]);
   if (!p) return <><Stack.Screen options={{ title: '' }} /><Missing text="This playlist isn't here. It may have been deleted." /></>;
   const list = rows.map(r => r.t);
-  const last = p.items.length - 1;
 
   function more() {
     if (!p) return;
@@ -42,9 +41,9 @@ export default function PlaylistPage() {
           // The song the menu opened on goes along, so a playlist changed meanwhile (a scan) moves nothing by mistake.
           const { at, t } = rows[i];
           return [
-            ...(at > 0 ? [{ label: 'Move up', run: () => { attempt(() => movePlaylistItem(p.id, at, at - 1, t.id)); } }] : []),
-            ...(at < last ? [{ label: 'Move down', run: () => { attempt(() => movePlaylistItem(p.id, at, at + 1, t.id)); } }] : []),
-            ...(at > 0 ? [{ label: 'Move to top', run: () => { attempt(() => movePlaylistItem(p.id, at, 0, t.id)); } }] : []),
+            ...(i > 0 ? [{ label: 'Move up', run: () => { attempt(() => movePlaylistItem(p.id, at, rows[i - 1].at, t.id)); } }] : []),
+            ...(i < rows.length - 1 ? [{ label: 'Move down', run: () => { attempt(() => movePlaylistItem(p.id, at, rows[i + 1].at, t.id)); } }] : []),
+            ...(i > 0 ? [{ label: 'Move to top', run: () => { attempt(() => movePlaylistItem(p.id, at, 0, t.id)); } }] : []),
             { label: 'Remove from this playlist', run: () => { attempt(() => removeFromPlaylist(p.id, at, t.id)); } },
           ];
         }}

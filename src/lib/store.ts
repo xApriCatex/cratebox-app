@@ -96,16 +96,18 @@ type Notice = { flash: { text: string; at: number } | null; problem: number; rea
 let notice: Notice = { flash: null, problem: readFailed ? 0 : db.loadProblem(), readFailed, saveFailed: false };
 function setNotice(n: Partial<Notice>) { notice = { ...notice, ...n }; }
 export const useNotices = (): Notice => useSyncExternalStore(subscribe, () => notice, () => notice);
-export const savingBlocked = () => notice.readFailed || notice.saveFailed || damaged > 0;
+export const savingBlocked = () => notice.readFailed || notice.saveFailed;
 
 export function retrySaving() {
   if (!retryRead()) return false;
   justRecovered = false;
-  if (!notice.saveFailed) return !damaged;
+  if (!notice.saveFailed) return true;
   try { store(db.checkWritable); } catch { return false; }
   listeners.forEach(l => l());
-  return !damaged;
+  return true;
 }
+/** The damaged-entries notice has been read; the entries themselves stay as they are. */
+export function dismissProblem() { setNotice({ problem: 0 }); commit({}); }
 export function setFlash(text: string) { setNotice({ flash: { text, at: Date.now() } }); commit({}); }
 
 // ---- songs ----
@@ -113,14 +115,19 @@ export function setFlash(text: string) { setNotice({ flash: { text, at: Date.now
  * Discovery hides unavailable songs without removing their saved choices. Only a user-confirmed deletion prunes
  * the saved queue and playlists.
  */
-export function applyScan(put: readonly Track[], gone: readonly string[], hide: readonly string[] = []) {
+export function applyScan(found: readonly Track[], gone: readonly string[], hide: readonly string[] = []) {
+  // A damaged row never stops the rest of the library (it is kept as it is). Its file found again keeps its id.
+  const known = new Set(data.tracks.map(t => t.id));
+  const put = damaged ? found.map(t => {
+    const id = known.has(t.id) ? undefined : db.damagedId(t);
+    return id && !known.has(id) ? { ...t, id } : t;
+  }) : found;
   const putIds = new Set(put.map(t => t.id));
   const goneSet = new Set(gone);
   const hidden = new Set(hide);
   const sidelined = data.tracks.filter(t => hidden.has(t.id) && !t.unavailable && !putIds.has(t.id) && !goneSet.has(t.id))
     .map(t => ({ ...t, unavailable: true }));
   if (!put.length && !gone.length && !sidelined.length) return;
-  if (damaged) throw new Error("Couldn't update the music index while some saved entries can't be read.");
   const playlists = data.playlists
     .filter(p => p.items.some(id => goneSet.has(id)))
     .map(p => ({ ...p, items: p.items.filter(id => !goneSet.has(id)), updatedAt: Date.now() }));

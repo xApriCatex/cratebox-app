@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useClock } from '@/components/ui';
 import { scan, useScanProgress } from '@/lib/importer';
 import { retryProSave, usePro } from '@/lib/pro';
-import { retrySaving, SAVE_FAILED, useNotices } from '@/lib/store';
+import { dismissProblem, retrySaving, SAVE_FAILED, useNotices } from '@/lib/store';
 import { F, themed } from '@/theme';
 
 const READ_FAILED_BAR = "Cratebox couldn't open your library, so saving is paused. Your music files are safe.";
@@ -19,8 +19,9 @@ export function SavingWarning({ noHeader }: { noHeader: boolean }) {
   const { inboxStalled } = useScanProgress();
   const st = useSt();
   const words = saveFailed ? SAVE_FAILED : saveWarning ? "Cratebox couldn't finish saving your Pro access on this phone."
-    : readFailed ? READ_FAILED_BAR : problem ? "Some saved entries couldn't be read. Cratebox has paused updates to the music index."
+    : readFailed ? READ_FAILED_BAR : problem ? "Some saved entries couldn't be read. They are kept as they are, and the rest of your library works."
       : inboxStalled ? "Cratebox couldn't finish moving music from another app." : '';
+  const onlyProblem = !!problem && !saveFailed && !saveWarning && !readFailed;
   useEffect(() => {
     if (words && Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(words);
   }, [words]);
@@ -30,10 +31,11 @@ export function SavingWarning({ noHeader }: { noHeader: boolean }) {
       <View style={st.bar} accessibilityLiveRegion="polite">
         <Text style={st.text}>{words}</Text>
         <Pressable onPress={() => {
+          if (onlyProblem) { dismissProblem(); return; }
           if (saveWarning) void retryProSave();
           if ((readFailed || saveFailed || problem || inboxStalled) && retrySaving()) void scan().catch(() => undefined);
-        }} accessibilityRole="button" accessibilityLabel="Try again" hitSlop={12}>
-          <Text style={[st.text, st.action]}>Try again</Text>
+        }} accessibilityRole="button" accessibilityLabel={onlyProblem ? 'Dismiss' : 'Try again'} hitSlop={12}>
+          <Text style={[st.text, st.action]}>{onlyProblem ? 'OK' : 'Try again'}</Text>
         </Pressable>
       </View>
     </SafeAreaView>

@@ -125,7 +125,8 @@ export async function remember(key: string, value: string): Promise<'both' | 'on
   const raw = `${value}@${lastAt}`;
   const at = lastAt;
   const [a, b] = await Promise.all([writeSecret(key, raw), writeCopy(key, raw, at)]);
-  if (a && b) void sweepOldCopies(key, raw, at);
+  // A keychain that keeps refusing must not pile up a file for every try.
+  if (b) void sweepOldCopies(key, raw, at);
   return a && b ? 'both' : a || b ? 'one' : 'none';
 }
 
