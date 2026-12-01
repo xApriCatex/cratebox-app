@@ -48,8 +48,10 @@ export default function Pro() {
             : p.product === 'failed' ? "One payment, no subscription. Couldn't get the price from the App Store; check your connection and try again."
             : 'One payment, no subscription. Getting the price from the App Store…'}</Body>
           {!p.price && p.product === 'failed' ? <Button label="Try again" kind="quiet" onPress={() => void loadPrice()} hint="Asks the App Store for the price again" /> : null}
-          <Button label={p.busy ? 'Waiting for the App Store…' : p.price ? `Get Pro for ${p.price}` : 'Get Pro'} onPress={() => void buy()} disabled={p.busy || p.status === 'waiting'} big
-            hint="Opens Apple's purchase sheet" />
+          {p.product === 'ready' && p.price ? (
+            <Button label={p.busy ? 'Waiting for the App Store…' : `Get Pro for ${p.price}`} onPress={() => void buy()} disabled={p.busy || p.status === 'waiting'} big
+              hint="Opens Apple's purchase sheet" />
+          ) : null}
           {p.error ? <Muted accessibilityLiveRegion="polite">{p.error}</Muted> : null}
         </View>
       ) : null}

@@ -128,7 +128,7 @@ test('C4: a slow Restore answer from before a refund never switches Pro back on'
   expect(mockKeychain.value ?? '').not.toMatch(/^1/);
 });
 
-test('H12: the price is asked for again each time, and a failed fetch keeps the last one', async () => {
+test('43bj: the price is asked for again each time, and a failed fetch clears it', async () => {
   const p = load();
   mockIap.fetchProducts.mockImplementation(async () => [{ id: SKU_, displayPrice: '£4.99' }]);
   await p.loadPrice();
@@ -138,7 +138,106 @@ test('H12: the price is asked for again each time, and a failed fetch keeps the 
   expect(p._state().price).toBe('£5.99');
   mockIap.fetchProducts.mockImplementation(async () => { throw new Error('offline'); });
   await p.loadPrice();
-  expect(p._state()).toMatchObject({ price: '£5.99', product: 'ready' });
+  expect(p._state()).toMatchObject({ price: null, product: 'failed' });
+});
+
+test('43bq: opening the paywall hides the old price and ignores an older fetch that answers last', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.loadPrice();
+  let release!: (v: unknown[]) => void;
+  mockIap.fetchProducts.mockImplementationOnce(() => new Promise(r => { release = r; }));
+  const slow = p.loadPrice();
+  expect(p._state()).toMatchObject({ price: null, product: 'loading' });
+  await Promise.resolve();
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '6.99' }]);
+  await p.loadPrice();
+  release([{ id: SKU_, displayPrice: '5.99' }]);
+  await slow;
+  expect(p._state()).toMatchObject({ price: '6.99', product: 'ready' });
+});
+
+test('43bu: Buy cannot order without a fresh price and retries a failed fetch', async () => {
+  const p = load();
+  await p.buy();
+  expect(mockIap.requestPurchase).not.toHaveBeenCalled();
+  await p.loadPrice();
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  await p.buy();
+  expect(mockIap.requestPurchase).not.toHaveBeenCalled();
+  expect(p._state().product).toBe('ready');
+  await p.buy();
+  expect(mockIap.requestPurchase).toHaveBeenCalledTimes(1);
+});
+
+test('43bq: a purchase event unlocks offline but is left unfinished until a copy is saved', async () => {
+  const p = load();
+  mockIap.initConnection.mockResolvedValue(false);
+  await p.startPro();
+  mockKeychain.refuseWrites = true;
+  mockFileRefuse.on = true;
+  const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+  await onBought(owned[0]);
+  expect(p.isPro()).toBe(true);
+  expect(mockIap.finishTransaction).not.toHaveBeenCalled();
+  mockKeychain.refuseWrites = false;
+  await onBought(owned[0]);
+  expect(mockKeychain.value).toMatch(/^1@/);
+  expect(mockIap.finishTransaction).toHaveBeenCalledTimes(1);
+});
+
+test('43bq: a purchase found by a lookup is not finished if neither copy can be written', async () => {
+  mockKeychain.refuseWrites = true;
+  mockFileRefuse.on = true;
+  mockIap.getAvailablePurchases.mockResolvedValueOnce(owned);
+  const p = load();
+  await p.startPro();
+  await p._saved();
+  expect(p.isPro()).toBe(true);
+  expect(mockIap.finishTransaction).not.toHaveBeenCalled();
+});
+
+test('43bu: a confirmed refund overwrites a bought copy that could not be read on launch', async () => {
+  mockKeychain.value = '1';
+  mockKeychain.refuseReads = true;
+  const p = load();
+  await p.startPro();
+  await p._saved();
+  expect(mockKeychain.value).toMatch(/^0@/);
+  expect(mockFiles.get('support/.pro.saved')).toMatch(/^0@/);
+});
+
+test('43di: a newer check that is still waiting cannot discard an older definite answer', async () => {
+  const p = load();
+  await p.startPro();
+  let older!: (v: unknown[]) => void;
+  let newer!: (v: unknown[]) => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { older = r; }));
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { newer = r; }));
+  const bought = p.refresh();
+  const noSignal = p.refresh();
+  await Promise.resolve();
+  older(owned);
+  await bought;
+  expect(p.isPro()).toBe(true);
+  newer([]);
+  await noSignal;
+  expect(p.isPro()).toBe(false);
+});
+
+test('43dj: failure from an older check cannot mark a newer successful check unsure', async () => {
+  const p = load();
+  await p.startPro();
+  let fail!: (e: Error) => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const older = p.refresh();
+  await Promise.resolve();
+  await p.refresh();
+  fail(new Error('offline'));
+  await older;
+  const calls = mockIap.getAvailablePurchases.mock.calls.length;
+  await p.checkIfUnsure();
+  expect(mockIap.getAvailablePurchases).toHaveBeenCalledTimes(calls);
 });
 
 describe('QA re-read 2026-11-24: the remembered purchase and late answers', () => {
