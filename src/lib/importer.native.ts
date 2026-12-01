@@ -17,8 +17,8 @@ import { readTags } from './tags';
 
 // ---- progress the screens can show ("Adding songs: 120 of 400") ----
 /** `checked`: the first look at the folder since launch has finished, so a song missing now is really gone. */
-type Progress = { busy: boolean; done: number; total: number; error: string | null; checked: boolean };
-let progress: Progress = { busy: false, done: 0, total: 0, error: null, checked: false };
+type Progress = { busy: boolean; done: number; total: number; error: string | null; checked: boolean; inboxStalled: boolean };
+let progress: Progress = { busy: false, done: 0, total: 0, error: null, checked: false, inboxStalled: false };
 const listeners = new Set<() => void>();
 function setProgress(p: Partial<Progress>) {
   progress = { ...progress, ...p };
@@ -109,6 +109,24 @@ async function emptyInbox(): Promise<number> {
   return moved;
 }
 
+function beforeDeadline<T>(work: Promise<T>): Promise<T | null> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), 6000);
+    work.then(value => { clearTimeout(timer); resolve(value); }, () => { clearTimeout(timer); resolve(null); });
+  });
+}
+
+let inboxMove: Promise<number> | null = null;
+function drainInbox() {
+  if (!inboxMove) {
+    inboxMove = emptyInbox().catch(e => { console.warn('inbox', e); return 0; }).finally(() => {
+      inboxMove = null;
+      if (progress.inboxStalled) setProgress({ inboxStalled: false });
+    });
+  }
+  return beforeDeadline(inboxMove);
+}
+
 /** How a scan went: done, couldn't look in the folder, or refused because the saved library couldn't be read. */
 export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
 
@@ -152,7 +170,10 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
   if (libraryUnreadable()) return 'unreadable';
   const library = savedLibraryVersion();
   const folder = folderVersion;
-  try { await emptyInbox(); } catch (e) { console.warn('inbox', e); }
+  if (await drainInbox() === null) {
+    setProgress({ inboxStalled: true, error: "Couldn't finish moving music from another app. Try again when the file is available." });
+    return 'failed';
+  }
   const outdated = () => {
     const stale = folder !== folderVersion || library !== savedLibraryVersion();
     if (stale && folder === folderVersion) again = true;
@@ -270,7 +291,7 @@ export function tidyCovers(after: ScanOutcome = 'ok') {
   // Not while a scan runs or after one that didn't finish: covers it saved belong to songs it hasn't stored yet. Not
   // while any song row couldn't be read either: that song may still use a cover (43dh).
   const why = libraryUnreadable() ? 'library unreadable' : libraryDamaged() ? 'damaged song rows' : running ? 'scan running'
-    : savingBlocked() ? 'save blocked' : after !== 'ok' ? `scan ${after}` : null;
+    : savingBlocked() || inboxMove ? 'save blocked' : after !== 'ok' ? `scan ${after}` : null;
   if (why) { console.warn('tidy covers skipped:', why); return; }
   const used = new Set(getSavedData().tracks.map(t => t.art).filter(Boolean));
   try {
@@ -357,7 +378,10 @@ export async function fileVersion(t: Track): Promise<FileVersion | null> {
     if (!f.exists) return null;
     const mtime = f.modificationTime ?? null;
     if (mtime == null) return null;
-    return { size: f.size ?? 0, mtime, digest: await f.digest('MD5'), folder, library };
+    const size = f.size ?? 0;
+    const digest = await beforeDeadline(f.digest('MD5'));
+    if (digest === null || f.modificationTime !== mtime || (f.size ?? 0) !== size) return null;
+    return { size, mtime, digest, folder, library };
   } catch {
     return null;
   }
@@ -370,7 +394,7 @@ export async function fileVersion(t: Track): Promise<FileVersion | null> {
  * and the file now matching that, contents included. Anything else is never deleted in its place.
  */
 export async function deleteSongFile(t: Track, seen: FileVersion | null): Promise<DeleteOutcome> {
-  const blocked = () => savingBlocked() || folderVersion !== protectionVersion || running !== null;
+  const blocked = () => savingBlocked() || folderVersion !== protectionVersion || running !== null || inboxMove !== null;
   const currentCheck = () => !!seen && seen.folder === folderVersion && seen.library === savedLibraryVersion();
   if (blocked()) return 'retry';
   if (!currentCheck()) return 'changed';

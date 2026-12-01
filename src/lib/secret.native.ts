@@ -101,7 +101,6 @@ function writeCopy(key: string, raw: string, at: number): Promise<boolean> {
   return limited(async gaveUp => {
     const dir = support();
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const old = copies(key);
     const target = new File(dir, `${prefix(key)}.${at}`);
     const tmp = new File(dir, `${prefix(key)}.${at}.tmp`);
     let published = false;
@@ -116,13 +115,6 @@ function writeCopy(key: string, raw: string, at: number): Promise<boolean> {
         try { if (tmp.exists) tmp.delete(); } catch (e) { console.warn('Pro temporary copy', e); }
       }
     }
-    // The newest answer is durable now. Only known older copies may be swept.
-    if (!gaveUp()) void Promise.all(old.map(async file => {
-      const saved = await readCopy(file);
-      if (saved && saved.at < at) {
-        try { file.delete(); } catch (e) { console.warn('Pro old copy', e); }
-      }
-    }));
     return true;
   }, false);
 }
@@ -131,8 +123,19 @@ function writeCopy(key: string, raw: string, at: number): Promise<boolean> {
 export async function remember(key: string, value: string): Promise<'both' | 'one' | 'none'> {
   lastAt = Math.max(Date.now(), lastAt + 1);
   const raw = `${value}@${lastAt}`;
-  const [a, b] = await Promise.all([writeSecret(key, raw), writeCopy(key, raw, lastAt)]);
+  const at = lastAt;
+  const [a, b] = await Promise.all([writeSecret(key, raw), writeCopy(key, raw, at)]);
+  if (a && b) void sweepOldCopies(key, raw, at);
   return a && b ? 'both' : a || b ? 'one' : 'none';
+}
+
+async function sweepOldCopies(key: string, raw: string, at: number) {
+  try {
+    await Promise.all(copies(key).map(async file => {
+      const saved = await readCopy(file);
+      if (saved && saved.at < at && newest.get(key) === raw && file.exists) file.delete();
+    }));
+  } catch (e) { console.warn('Pro old copy', e); }
 }
 
 /** Chooses the newest readable answer. An empty or malformed copy is an unsuccessful read. */

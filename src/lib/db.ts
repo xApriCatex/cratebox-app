@@ -14,28 +14,40 @@ function storage(): Storage | undefined {
 }
 
 function read(): Data {
-  const raw = storage()?.getItem(KEY);
-  if (!raw) return blank();
+  const s = storage();
+  const raw = s?.getItem(KEY) ?? null;
+  if (raw === null) { problem = 0; return blank(); }
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
-  const { data, bad } = parsed === undefined ? { data: blank(), bad: 1 } : checkData(parsed as Parameters<typeof checkData>[0]);
-  if (bad) {
-    problem = Math.max(problem, bad);
-    try { if (!storage()?.getItem(RESCUE_KEY)) storage()?.setItem(RESCUE_KEY, raw); } catch { /* nowhere to keep it */ }
+  const record = parsed as Partial<Data> | undefined;
+  const valid = record && Array.isArray(record.tracks) && Array.isArray(record.playlists) && Array.isArray(record.smart)
+    && record.settings && typeof record.settings === 'object' && !Array.isArray(record.settings);
+  const checked = valid ? checkData(record) : null;
+  problem = checked?.bad ?? 1;
+  if (problem) {
+    try { if (s?.getItem(RESCUE_KEY) === null) s.setItem(RESCUE_KEY, raw); }
+    catch (e) { console.warn('library rescue', e); } // the original remains locked in place
   }
-  return data;
+  if (!checked) throw new Error("Couldn't read the saved library");
+  return checked.data;
 }
 
 function write(d: Data) {
   const s = storage();
-  if (!s) return; // private window: the preview forgets on reload
+  if (!s) throw new Error(SAVE_FAILED);
   try { s.setItem(KEY, JSON.stringify(d)); } catch { throw new Error(SAVE_FAILED); }
 }
 
-function edit(f: (d: Data) => void) {
+function editable() {
   const d = read();
-  f(d);
-  write(d);
+  if (problem) throw new Error("Couldn't read the whole saved library");
+  return d;
+}
+
+let pending: Data | undefined;
+function edit(f: (d: Data) => void) {
+  if (pending) { f(pending); return; }
+  batch(() => f(pending!));
 }
 
 const upsert = <T extends { id: string }>(list: T[], items: readonly T[]) => {
@@ -44,9 +56,13 @@ const upsert = <T extends { id: string }>(list: T[], items: readonly T[]) => {
 };
 
 export const loadAll = (): Data => read();
-export const checkWritable = () => write(read());
-/** The phone runs these as one transaction; the browser preview just runs them. */
-export const batch = (f: () => void) => f();
+export const checkWritable = () => write(editable());
+/** A group of edits shares one snapshot and publishes only after every edit succeeds. */
+export function batch(f: () => void) {
+  if (pending) { f(); return; }
+  pending = editable();
+  try { f(); write(pending); } finally { pending = undefined; }
+}
 export const putTracks = (ts: readonly Track[]) => ts.length && edit(d => { d.tracks = upsert(d.tracks, ts); });
 export const delTracks = (ids: readonly string[]) => ids.length && edit(d => { d.tracks = d.tracks.filter(t => !ids.includes(t.id)); });
 export const putPlaylist = (p: Playlist) => edit(d => { d.playlists = upsert(d.playlists, [p]); });

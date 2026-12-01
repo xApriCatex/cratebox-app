@@ -97,15 +97,19 @@ const num = (v: unknown, d: number) => (count(v) ? v : d);
 /** Works out the library after restoring. Nothing is saved here; the caller saves `next` in one step. */
 export function restoreBackup(text: string, d: Pick<Data, 'tracks' | 'playlists' | 'smart'>, makeId: () => string = newId, now = Date.now()): Restored {
   const b = parse(text);
-  const byFile = new Map(d.tracks.map(t => [t.file, t]));
+  const trackKey = (t: Track) => looseKey({ title: t.title, artist: artistOf(t), album: t.album, duration: t.duration });
+  const byFile = new Map<string, Track>();
   const byLoose = new Map<string, Track | null>();
-  for (const t of d.tracks) { const k = looseKey({ title: t.title, artist: artistOf(t), album: t.album, duration: t.duration }); byLoose.set(k, byLoose.has(k) ? null : t); }
+  for (const t of d.tracks) {
+    const k = trackKey(t);
+    const fileKey = JSON.stringify([t.file, k]);
+    if (!byFile.has(fileKey) || !t.unavailable) byFile.set(fileKey, t);
+    byLoose.set(k, byLoose.has(k) ? null : t);
+  }
   const match: (Track | undefined)[] = b.songs.map(s => {
     if (!s || typeof s !== 'object') return undefined;
     const k = looseKey({ title: String(s.title ?? ''), artist: String(s.artist ?? ''), album: s.album ?? null, duration: typeof s.duration === 'number' ? s.duration : null });
-    const t = byFile.get(String(s.file));
-    return t && looseKey({ title: t.title, artist: artistOf(t), album: t.album, duration: t.duration }) === k
-      ? t : byLoose.get(k) ?? undefined;
+    return byFile.get(JSON.stringify([s.file, k])) ?? byLoose.get(k) ?? undefined;
   });
 
   const merged = new Map<string, Track>();

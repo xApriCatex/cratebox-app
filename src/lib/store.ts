@@ -43,10 +43,11 @@ let libraryVersion = 0;
 const listeners = new Set<() => void>();
 
 export function retryRead(): boolean {
-  if (!readFailed) return true;
+  if (!readFailed && !damaged) return true;
   let next: Data;
   try { next = db.loadAll(); } catch { return false; }
-  readFailed = false; justRecovered = true;
+  justRecovered = readFailed;
+  readFailed = false;
   damaged = db.loadProblem();
   setNotice({ readFailed: false, problem: damaged });
   commit(next);
@@ -54,12 +55,17 @@ export function retryRead(): boolean {
 }
 
 function project(next: Data, previous?: Data, previousView?: Data): Data {
-  const tracks = previous?.tracks === next.tracks && previousView ? previousView.tracks
+  const sameTracks = previous?.tracks === next.tracks;
+  const tracks = sameTracks && previousView ? previousView.tracks
     : next.tracks.some(t => t.unavailable) ? next.tracks.filter(t => !t.unavailable) : next.tracks;
   if (tracks === next.tracks) return next;
   const saved = next.settings.queue;
-  const hidden = new Set(next.tracks.filter(t => t.unavailable).map(t => t.id));
-  const queue = saved ? dropMissing(saved, id => !hidden.has(id)) : saved;
+  let queue = saved;
+  if (sameTracks && previousView && previous?.settings.queue === saved) queue = previousView.settings.queue;
+  else if (saved) {
+    const hidden = new Set(next.tracks.filter(t => t.unavailable).map(t => t.id));
+    queue = dropMissing(saved, id => !hidden.has(id));
+  }
   return { ...next, tracks, settings: queue === saved ? next.settings
     : { ...next.settings, queue, position: current(queue ?? EMPTY) === current(saved ?? EMPTY) ? next.settings.position : 0 } };
 }
@@ -90,17 +96,16 @@ type Notice = { flash: { text: string; at: number } | null; problem: number; rea
 let notice: Notice = { flash: null, problem: readFailed ? 0 : db.loadProblem(), readFailed, saveFailed: false };
 function setNotice(n: Partial<Notice>) { notice = { ...notice, ...n }; }
 export const useNotices = (): Notice => useSyncExternalStore(subscribe, () => notice, () => notice);
-export const savingBlocked = () => notice.readFailed || notice.saveFailed;
+export const savingBlocked = () => notice.readFailed || notice.saveFailed || damaged > 0;
 
 export function retrySaving() {
   if (!retryRead()) return false;
   justRecovered = false;
-  if (!notice.saveFailed) return true;
+  if (!notice.saveFailed) return !damaged;
   try { store(db.checkWritable); } catch { return false; }
   listeners.forEach(l => l());
-  return true;
+  return !damaged;
 }
-export function dismissProblem() { setNotice({ problem: 0 }); commit({}); }
 export function setFlash(text: string) { setNotice({ flash: { text, at: Date.now() } }); commit({}); }
 
 // ---- songs ----
@@ -115,6 +120,7 @@ export function applyScan(put: readonly Track[], gone: readonly string[], hide: 
   const sidelined = data.tracks.filter(t => hidden.has(t.id) && !t.unavailable && !putIds.has(t.id) && !goneSet.has(t.id))
     .map(t => ({ ...t, unavailable: true }));
   if (!put.length && !gone.length && !sidelined.length) return;
+  if (damaged) throw new Error("Couldn't update the music index while some saved entries can't be read.");
   const playlists = data.playlists
     .filter(p => p.items.some(id => goneSet.has(id)))
     .map(p => ({ ...p, items: p.items.filter(id => !goneSet.has(id)), updatedAt: Date.now() }));

@@ -49,7 +49,8 @@ const TRACK_COLS: [keyof Track, string][] = [
   ['lastPlayed', 'last_played'], ['rating', 'rating'], ['mtime', 'mtime'], ['tagsOk', 'tags_ok'],
   ['skips', 'skips'], ['lastSkipped', 'last_skipped'], ['noShuffle', 'no_shuffle'],
 ];
-const PUT_TRACK = `INSERT OR REPLACE INTO track (${TRACK_COLS.map(c => c[1]).join(', ')}) VALUES (${TRACK_COLS.map(() => '?').join(', ')})`;
+const PUT_TRACK = `INSERT INTO track (${TRACK_COLS.map(c => c[1]).join(', ')}) VALUES (${TRACK_COLS.map(() => '?').join(', ')})
+  ON CONFLICT(id) DO UPDATE SET ${TRACK_COLS.slice(1).map(([, col]) => `${col} = excluded.${col}`).join(', ')}`;
 
 function trackFrom(r: Record<string, unknown>): unknown {
   const t: Record<string, unknown> = {};

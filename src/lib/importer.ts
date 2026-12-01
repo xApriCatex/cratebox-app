@@ -3,8 +3,8 @@ import { useSyncExternalStore } from 'react';
 
 import type { Track } from './library';
 
-type Progress = { busy: boolean; done: number; total: number; error: string | null; checked: boolean };
-const idle: Progress = { busy: false, done: 0, total: 0, error: null, checked: true };
+type Progress = { busy: boolean; done: number; total: number; error: string | null; checked: boolean; inboxStalled: boolean };
+const idle: Progress = { busy: false, done: 0, total: 0, error: null, checked: true, inboxStalled: false };
 export const useScanProgress = () => useSyncExternalStore(() => () => {}, () => idle, () => idle);
 export const scan = async (_fresh = false): Promise<ScanOutcome> => 'ok';
 export const tidyCovers = (_after?: ScanOutcome) => {};

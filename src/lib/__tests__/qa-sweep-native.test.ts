@@ -6,6 +6,7 @@ import type { Tags } from '../tags';
 
 const mockFs = new Map<string, { size: number; mtime: number | null; body?: string }>();
 const mockPicked: string[] = [];
+const mockInbox = { hold: null as Promise<void> | null };
 jest.mock('expo-file-system', () => {
   const join = (parts: unknown[]) => parts.map(p => (typeof p === 'string' ? p : (p as { path: string }).path)).filter(Boolean).join('/');
   class File {
@@ -17,7 +18,13 @@ jest.mock('expo-file-system', () => {
     get modificationTime() { return mockFs.get(this.path)?.mtime ?? null; }
     open() { return { close() {} }; }
     delete() { if (!mockFs.delete(this.path)) throw new Error('no such file'); }
-    async move(to: File) { const v = mockFs.get(this.path)!; mockFs.delete(this.path); mockFs.set(to.path, v); this.path = to.path; }
+    async move(to: File) {
+      if (this.path.includes('/Inbox/') && mockInbox.hold) await mockInbox.hold;
+      const v = mockFs.get(this.path)!;
+      mockFs.delete(this.path);
+      mockFs.set(to.path, v);
+      this.path = to.path;
+    }
     async copy(to: File) { mockFs.set(to.path, { ...mockFs.get(this.path)! }); }
     async write() {}
     async digest() { const v = mockFs.get(this.path); if (!v) throw new Error('no such file'); return `md5:${v.body ?? v.size}`; }
@@ -81,11 +88,37 @@ const failed: Tags = { ...good, title: 'renamed', artist: null, album: null, dur
 beforeEach(() => {
   mockFs.clear();
   mockPicked.length = 0;
+  mockInbox.hold = null;
   mockStore.tracks = [{ ...song }];
   mockStore.playlists = ['old'];
   mockStore.failWrites = false;
   mockTags.mockReset();
   mockTags.mockResolvedValue(good);
+});
+
+test('43dy: a frozen Inbox move releases the scan but holds deletes until the move settles', async () => {
+  jest.useFakeTimers();
+  let release!: () => void;
+  mockInbox.hold = new Promise<void>(r => { release = r; });
+  try {
+    mockFs.set('Music/Inbox/new.wav', { size: 20, mtime: 1 });
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    let answer: string | undefined;
+    const initial = scan().then(outcome => { answer = outcome; });
+    await jest.advanceTimersByTimeAsync(6500);
+    expect(answer).toBe('failed');
+    expect(await deleteSongFile(song, seen)).toBe('retry');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+    release();
+    await initial;
+    expect(await scan()).toBe('ok');
+    expect(mockFs.has('Music/new.wav')).toBe(true);
+  } finally {
+    release();
+    await jest.advanceTimersByTimeAsync(0);
+    jest.useRealTimers();
+  }
 });
 
 describe('C1: delete checks the file is still the one confirmed', () => {
