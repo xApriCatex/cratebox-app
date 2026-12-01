@@ -365,3 +365,42 @@ test('re-read H11: a normal import lists what it copied', async () => {
   const r = await importFromFiles();
   expect(r).toMatchObject({ added: 1, outcome: 'ok', listed: 1 });
 });
+
+test('43dp: a folder change during the app\'s own scan is looked at again, and a rebuild stays a rebuild', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockTags.mockImplementationOnce(async () => {
+    invalidateScan(); // the folder watcher hears the app's own copy, part-way through
+    return good;
+  });
+  mockTags.mockResolvedValue({ ...good, title: 'Rebuilt' });
+  expect(await scan(true)).toBe('ok');
+  expect(mockStore.tracks[0].title).toBe('Rebuilt');
+});
+
+test('43dp: a folder that never stops changing ends the scan as not finished, without spinning', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockTags.mockImplementation(async () => { invalidateScan(); return good; });
+  expect(await scan(true)).toBe('failed');
+  expect(mockTags.mock.calls.length).toBeLessThanOrEqual(4);
+});
+
+test('H11: an import whose own copy wakes the folder watcher still lists the song', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockPicked.push('Elsewhere/new.wav');
+  mockFs.set('Elsewhere/new.wav', { size: 20, mtime: 1 });
+  mockTags.mockImplementationOnce(async () => { invalidateScan(); return { ...good, title: 'New' }; });
+  mockTags.mockResolvedValue({ ...good, title: 'New' });
+  expect(await importFromFiles()).toMatchObject({ added: 1, listed: 1, outcome: 'ok' });
+});
+
+test('43dv: a file deleted while the library cannot save is reported as gone, never as a failed delete', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  const { File } = jest.requireMock('expo-file-system');
+  const real = File.prototype.delete;
+  await scan();
+  const seen = await fileVersion(mockStore.tracks[0]);
+  jest.spyOn(File.prototype, 'delete').mockImplementation(function (this: unknown) { real.call(this); mockStore.failWrites = true; });
+  expect(await deleteSongFile(mockStore.tracks[0], seen)).toBe('failed');
+  expect(mockFs.has('Music/a.wav')).toBe(false);
+});

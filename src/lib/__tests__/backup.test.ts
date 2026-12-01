@@ -25,6 +25,18 @@ describe('library backup', () => {
     expect(restored.next.tracks.map(t => t.rating)).toEqual([5, 0, 0]);
   });
 
+  test.each([0, 1])('43bt: a copy in the folder gets its history back before a missing one, whatever the order (%i)', first => {
+    const saved = T({ file: 'one.wav', title: 'Song', rating: 5 });
+    const text = makeBackup({ tracks: [saved], playlists: [], smart: [] }, NOW);
+    const here = { ...saved, id: 'here', file: 'moved.wav', rating: 0 };
+    const gone = { ...saved, id: 'gone', file: 'older.wav', rating: 0, unavailable: true };
+    const go = (tracks: Track[]) => restoreBackup(text, { tracks, playlists: [], smart: [] }, ids, NOW).next.tracks;
+    expect(go(first ? [gone, here] : [here, gone]).find(t => t.id === 'here')!.rating).toBe(5);
+    expect(go([gone])[0].rating).toBe(5);
+    expect(go([gone, { ...gone, id: 'gone2', file: 'x.wav' }]).map(t => t.rating)).toEqual([0, 0]);
+    expect(go([here, { ...here, id: 'here2', file: 'y.wav' }, gone]).map(t => t.rating)).toEqual([0, 0, 0]);
+  });
+
   test('a different recording at the backed-up path inherits no history or playlist membership', () => {
     const old = T({ file: 'one.wav', title: 'Old', duration: 180, plays: 9, rating: 5 });
     const text = makeBackup({ tracks: [old], playlists: [PL('p', 'Mix', [old.id])], smart: [] }, NOW);

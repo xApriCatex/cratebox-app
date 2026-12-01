@@ -417,3 +417,55 @@ test('43ch: the could-not-check message goes once the App Store answers "not own
   await m.refresh();
   expect(m._state()).toMatchObject({ status: 'free', error: null });
 });
+
+test('43bu: a keychain that keeps refusing never piles up copies of the unlock', async () => {
+  mockKeychain.refuseWrites = true;
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  for (let i = 0; i < 3; i++) { await p.refresh(); await p._saved(); await settle(); }
+  expect([...mockFiles.values()]).toEqual([expect.stringMatching(/^1@/)]);
+}, 20_000);
+
+test('43dq: a purchase answer overtaken by a newer check frees the Buy button', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.startPro();
+  await p.buy();
+  await p.refresh();
+  let answer!: (v: unknown[]) => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { answer = r; }));
+  const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+  const bought = onBought(owned[0]);
+  await p.refresh();
+  answer([]);
+  await bought;
+  expect(p._state().busy).toBe(false);
+});
+
+test('43be: someone who never bought is not warned about Pro when the keychain refuses', async () => {
+  mockKeychain.refuseWrites = true;
+  const p = load();
+  await p.startPro();
+  await p._saved();
+  expect(p._state().saveWarning).toBe(false);
+});
+
+test.each([['1@5', false], [null, true]] as const)('43be: a "not bought" that could not be saved over %s is warned about', async (value, unreadable) => {
+  mockKeychain.value = value;
+  mockKeychain.refuseReads = unreadable;
+  mockKeychain.refuseWrites = true;
+  const p = load();
+  await p.startPro();
+  await p._saved();
+  expect(p._state().saveWarning).toBe(true);
+});
+
+test('43ch: once the App Store has answered, a later check with no signal does not bring the warning back', async () => {
+  mockKeychain.refuseReads = true;
+  const p = load();
+  await p.startPro();
+  mockIap.getAvailablePurchases.mockRejectedValueOnce(new Error('offline'));
+  await p.refresh();
+  expect(p._state().error).toBeNull();
+});

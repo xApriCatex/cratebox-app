@@ -48,10 +48,11 @@ it('43bp: a backup restore preserves an unreadable row and still presents its he
   const first = seeded();
   block("INSERT INTO playlist VALUES ('bad', 'Damaged', '[', 1, 2)");
   const s = launch();
-  const before = s.getSavedData();
+  let before = s.getSavedData();
   expect(s.libraryDamaged()).toBe(1);
   expect(before.playlists).toEqual(first.getData().playlists);
-  expect(() => s.applyScan([T('new')], [])).toThrow(/saved entries can't be read/);
+  s.applyScan([T('c', 2)], []); // damage elsewhere stops no scan
+  before = s.getSavedData();
   s.replaceLibrary({ ...before, playlists: [...before.playlists, { id: 'new', name: 'New', items: ['a'], createdAt: 3, updatedAt: 3 }] });
   const next = launch();
   expect(next.libraryDamaged()).toBe(1);
@@ -116,4 +117,57 @@ it('43ak: a restore refused after the old songs were cleared keeps the whole old
   unblock();
   launch().replaceLibrary(next);
   expect(shape(launch())).toEqual({ tracks: [['x', 'Song x', 9]], playlists: [['p9', 'Kept', 'x']] });
+});
+
+it('43bp: a damaged song row is set aside whole, its file found again keeps the playlist places, and nothing else stops', () => {
+  const first = seeded();
+  block("UPDATE track SET rating = 'x', plays = 7 WHERE id = 'a'");
+  const s = launch();
+  expect(s.libraryDamaged()).toBe(1);
+  expect(s.savingBlocked()).toBe(false);
+  s.applyScan([{ ...T('found'), file: 'a.mp3' }, T('new')], []);
+  const next = launch();
+  expect(next.libraryDamaged()).toBe(0);
+  expect(next.getData().tracks.map(t => t.id).sort()).toEqual(['a', 'b', 'c', 'new']);
+  expect(next.getData().playlists).toEqual(first.getData().playlists);
+  const raw = fake().raw('cratebox.db');
+  expect(raw.prepare("SELECT json FROM set_aside WHERE id = 'a'").get()).toEqual({ json: expect.stringMatching(/"plays":7.*"rating":"x"/) });
+  raw.close();
+});
+
+it('43bp: another recording at a damaged row\'s path is a new song, and the damaged row is still kept', () => {
+  seeded();
+  block("UPDATE track SET rating = 'x' WHERE id = 'a'");
+  const s = launch();
+  s.applyScan([{ ...T('other'), file: 'a.mp3', size: 99 }], []);
+  expect(launch().getData().tracks.map(t => t.id).sort()).toEqual(['b', 'c', 'other']);
+  const raw = fake().raw('cratebox.db');
+  expect(raw.prepare('SELECT COUNT(*) AS n FROM set_aside').get()).toEqual({ n: 1 });
+  raw.close();
+});
+
+it('43bp: a failed save of the file found again leaves the damaged row where it was', () => {
+  seeded();
+  block("UPDATE track SET rating = 'x' WHERE id = 'a'");
+  const s = launch();
+  refuse('BEFORE INSERT ON track');
+  expect(() => s.applyScan([{ ...T('found'), file: 'a.mp3' }], [])).toThrow(/Couldn't save/);
+  unblock();
+  const raw = fake().raw('cratebox.db');
+  expect(raw.prepare("SELECT rating FROM track WHERE id = 'a'").get()).toEqual({ rating: 'x' });
+  expect(raw.prepare('SELECT COUNT(*) AS n FROM set_aside').get()).toEqual({ n: 0 });
+  raw.close();
+});
+
+it('43bp: one damaged setting stops no scan, no delete and no retry, and its notice can be put away', () => {
+  seeded();
+  block("INSERT OR REPLACE INTO setting VALUES ('position', '\"x\"')");
+  const s = launch();
+  expect(s.libraryDamaged()).toBe(1);
+  expect(s.savingBlocked()).toBe(false);
+  expect(s.retrySaving()).toBe(true);
+  s.dismissProblem();
+  expect(s.libraryDamaged()).toBe(1);
+  s.applyScan([T('new')], ['b']);
+  expect(launch().getData().tracks.map(t => t.id).sort()).toEqual(['a', 'c', 'new']);
 });
