@@ -3,6 +3,7 @@ const SKU_ = 'cratebox.pro';
 const mockFiles = new Map<string, string>();
 const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false, hold: null as null | Promise<void> };
 const mockFileRefuse = { on: false };
+const mockMoveRefuse = { on: false };
 const mockIap = {
   ErrorCode: { DeferredPayment: 'deferred', Pending: 'pending', UserCancelled: 'cancelled' },
   initConnection: jest.fn(async () => true),
@@ -35,9 +36,16 @@ jest.mock('expo-file-system', () => {
     delete() { mockFiles.delete(this.path); }
     async write(s: string) { if (mockFileRefuse.on) throw new Error('disk refused'); mockFiles.set(this.path, s); }
     async text() { return mockFiles.get(this.path) ?? ''; }
-    async move(to: File) { mockFiles.set(to.path, mockFiles.get(this.path)!); mockFiles.delete(this.path); this.path = to.path; }
+    async move(to: File, options?: { overwrite?: boolean }) {
+      if (options?.overwrite) mockFiles.delete(to.path);
+      if (mockMoveRefuse.on) throw new Error('move refused');
+      mockFiles.set(to.path, mockFiles.get(this.path)!);
+      mockFiles.delete(this.path);
+      this.path = to.path;
+    }
+    get name() { return this.path.split('/').pop()!; }
   }
-  class Directory { path = 'support'; exists = true; create() {} }
+  class Directory { path = 'support'; exists = true; create() {} list() { return [...mockFiles.keys()].map(p => new File(p)); } }
   return { File, Directory };
 });
 jest.mock('../paths.native', () => {
@@ -64,6 +72,7 @@ beforeEach(() => {
   mockKeychain.refuseReads = false;
   mockKeychain.hold = null;
   mockFileRefuse.on = false;
+  mockMoveRefuse.on = false;
   for (const f of Object.values(mockIap)) if (typeof f === 'function') (f as jest.Mock).mockClear();
   mockIap.initConnection.mockImplementation(async () => true);
   mockIap.getAvailablePurchases.mockImplementation(async () => []);
@@ -204,7 +213,35 @@ test('43bu: a confirmed refund overwrites a bought copy that could not be read o
   await p.startPro();
   await p._saved();
   expect(mockKeychain.value).toMatch(/^0@/);
-  expect(mockFiles.get('support/.pro.saved')).toMatch(/^0@/);
+  expect([...mockFiles.values()]).toEqual([expect.stringMatching(/^0@/)]);
+});
+
+test('43dn: a move failure leaves the only durable unlock readable on the next offline launch', async () => {
+  mockFiles.set('support/.pro.saved', '1@123');
+  mockKeychain.refuseWrites = true;
+  mockMoveRefuse.on = true;
+  mockIap.getAvailablePurchases.mockResolvedValueOnce(owned);
+  const first = load();
+  await first.startPro();
+  await first._saved();
+  expect(mockFiles.get('support/.pro.saved')).toBe('1@123');
+  mockIap.initConnection.mockResolvedValue(false);
+  const offline = load();
+  await offline.startPro();
+  expect(offline.isPro()).toBe(true);
+});
+
+test('43dt: an empty entitlement copy is unreadable and a failed write leaves it available for recovery', async () => {
+  mockFiles.set('support/.pro.saved', '');
+  mockIap.initConnection.mockResolvedValue(false);
+  const first = load();
+  await first.startPro();
+  expect(first._state().error).toMatch(/couldn't check/i);
+  mockIap.initConnection.mockResolvedValue(true);
+  mockMoveRefuse.on = true;
+  await first.refresh();
+  await first._saved();
+  expect(mockFiles.get('support/.pro.saved')).toBe('');
 });
 
 test('43di: a newer check that is still waiting cannot discard an older definite answer', async () => {

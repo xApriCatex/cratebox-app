@@ -155,15 +155,15 @@ test('an App Store check that never answers leaves "checking" after the limit, a
   expect(p.isPro()).toBe(false); // the next check (every foreground) asks again
 });
 
-test('a store connection that never answers ends Buy with a message instead of a spinning button', async () => {
+test('a stalled store connection never enables Buy and the price becomes unavailable', async () => {
   mockIap.initConnection.mockImplementation(() => new Promise<boolean>(() => {}));
   const p = load();
-  const b = p.buy();
-  expect(p._state().busy).toBe(true);
+  const price = p.loadPrice();
+  await p.buy();
+  expect(p._state()).toMatchObject({ busy: false, product: 'loading' });
   await wait(16_000);
-  await b;
-  expect(p._state().busy).toBe(false);
-  expect(p._state().error).toBeTruthy();
+  await price;
+  expect(p._state()).toMatchObject({ busy: false, product: 'failed' });
   expect(mockIap.requestPurchase).not.toHaveBeenCalled();
 });
 
@@ -283,6 +283,7 @@ test('a dropped Restore whose lookup answers late never throws away a newer chec
 
 test('an older check answering "not owned" never clears an Ask to Buy wait that started after it', async () => {
   const p = load();
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
   await p.startPro(); // free
   const older = hold<unknown[]>();
   mockIap.getAvailablePurchases.mockImplementation(() => older.promise);
