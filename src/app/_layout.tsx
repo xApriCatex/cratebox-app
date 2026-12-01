@@ -1,12 +1,13 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { AppState, Pressable, Text } from 'react-native';
+import { AppState, Pressable, Text, View } from 'react-native';
 
 import { IconButton } from '@/components/music';
+import { SavingWarning } from '@/components/notices';
 import { runHeaderAction, useHeaderLabel } from '@/lib/header';
 
-import { scan, tidyCovers, watchFolder } from '@/lib/importer';
+import { invalidateScan, scan, tidyCovers, watchFolder } from '@/lib/importer';
 import { startPlayer } from '@/lib/player';
 import { startPro } from '@/lib/pro';
 import { sweepShares } from '@/lib/share';
@@ -44,7 +45,10 @@ export default function RootLayout() {
     sweepShares();
     void scan().then(o => tidyCovers(o)).catch(() => undefined);
     const stopWatch = watchFolder();
-    const sub = AppState.addEventListener('change', s => { if (s === 'active') void scan().catch(() => undefined); });
+    const sub = AppState.addEventListener('change', s => {
+      invalidateScan();
+      if (s === 'active') void scan().catch(() => undefined);
+    });
     return () => { stopWatch(); sub.remove(); };
   }, []);
   const base = c.scheme === 'dark' ? DarkTheme : DefaultTheme;
@@ -55,7 +59,13 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={theme}>
       <StatusBar style={c.scheme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}
+        screenLayout={({ children, options }) => (
+          <View style={{ flex: 1 }}>
+            <SavingWarning noHeader={options.headerShown === false} />
+            {children}
+          </View>
+        )}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="album/[key]" options={{ ...pushed, title: '' }} />
         <Stack.Screen name="artist/[name]" options={{ ...pushed, title: '' }} />
@@ -75,3 +85,4 @@ export default function RootLayout() {
     </ThemeProvider>
   );
 }
+

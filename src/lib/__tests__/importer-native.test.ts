@@ -26,9 +26,12 @@ jest.mock('../tags', () => ({ readTags: () => mockTags() }));
 const mockStore = { tracks: [] as Track[], playlists: [] as string[] };
 jest.mock('../store', () => ({
   getData: () => mockStore,
+  getSavedData: () => mockStore,
+  savedLibraryVersion: () => 0,
   libraryUnreadable: () => false,
-  applyScan: (put: Track[], gone: string[]) => {
+  applyScan: (put: Track[], gone: string[], hide: string[] = []) => {
     mockStore.tracks = mockStore.tracks.filter(t => !gone.includes(t.id));
+    mockStore.tracks = mockStore.tracks.map(t => hide.includes(t.id) ? { ...t, unavailable: true } : t);
     mockStore.playlists = mockStore.playlists.filter(id => !gone.includes(id));
     for (const row of put) {
       const i = mockStore.tracks.findIndex(t => t.id === row.id);
@@ -68,10 +71,11 @@ test('same name and size at a new path must pass tag identity before keeping his
   mockFiles[0].name = 'New/01.wav';
   mockTags.mockResolvedValue({ ...tags, title: 'Different song', duration: 300 });
   expect(await scan()).toBe('ok');
-  expect(mockStore.tracks).toHaveLength(1);
-  expect(mockStore.tracks[0]).toMatchObject({ file: 'New/01.wav', title: 'Different song', plays: 0, rating: 0 });
-  expect(mockStore.tracks[0].id).not.toBe('old');
-  expect(mockStore.playlists).toEqual([]);
+  const [added] = mockStore.tracks.filter(t => !t.unavailable);
+  expect(added).toMatchObject({ file: 'New/01.wav', title: 'Different song', plays: 0, rating: 0 });
+  expect(added.id).not.toBe('old');
+  expect(mockStore.tracks.find(t => t.id === 'old')).toMatchObject({ unavailable: true, rating: 5 });
+  expect(mockStore.playlists).toEqual(['old']);
   expect(mockTags).toHaveBeenCalled();
 });
 
@@ -91,4 +95,21 @@ test('a song removed during rename tag reading is not resurrected', async () => 
   });
   expect(await scan()).toBe('ok');
   expect(mockStore.tracks).toEqual([]);
+});
+
+test('43dp: an old rename answer cannot overwrite a newer identity under the same id', async () => {
+  mockTags.mockImplementationOnce(async () => {
+    mockStore.tracks[0] = { ...track, file: 'newer.wav', mtime: 10 };
+    return tags;
+  });
+  await scan();
+  expect(mockStore.tracks[0]).toMatchObject({ id: 'old', file: 'newer.wav' });
+});
+
+test('43bt: a folder listing that omits a song leaves its playlist place and marks saved', async () => {
+  mockStore.tracks[0] = { ...track, rating: 5 };
+  mockFiles.length = 0;
+  await scan();
+  expect(mockStore.playlists).toEqual(['old']);
+  expect(mockStore.tracks[0]).toMatchObject({ id: 'old', rating: 5, unavailable: true });
 });

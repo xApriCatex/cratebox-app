@@ -14,11 +14,12 @@ import { F, S, themed } from '@/theme';
  * check of the music folder since launch is done it may still turn up, so it says so instead of calling it gone.
  */
 export function Missing({ text }: { text: string }) {
-  const { checked } = useScanProgress();
+  const { checked, busy } = useScanProgress();
+  const ready = checked && !busy;
   return (
     <View style={{ padding: S.m, gap: S.m }}>
-      <Muted>{checked ? text : 'Looking for it in your music…'}</Muted>
-      {checked ? <Button label="Go to Library" kind="quiet" onPress={() => router.replace('/')} /> : null}
+      <Muted>{ready ? text : 'Looking for it in your music…'}</Muted>
+      {ready ? <Button label="Go to Library" kind="quiet" onPress={() => router.replace('/')} /> : null}
     </View>
   );
 }

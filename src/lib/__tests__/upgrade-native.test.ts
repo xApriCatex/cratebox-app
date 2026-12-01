@@ -48,5 +48,5 @@ it('43cu: an old library reads the same on the first launch after the update and
   const check = fake().raw('cratebox.db');
   const version = (check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
   check.close();
-  expect(version).toBe(3);
+  expect(version).toBe(4);
 });

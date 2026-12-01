@@ -17,7 +17,7 @@ try {
 } catch {}
 
 const CACHE_KEY = 'pro';
-let state: ProState = { status: 'checking', price: null, product: 'loading', busy: false, error: null };
+let state: ProState = { status: 'checking', price: null, product: 'loading', busy: false, error: null, saveWarning: false };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<ProState>) {
@@ -51,26 +51,42 @@ export function isPro() {
 type SavedAnswer = { value: '1' | '0'; durable: boolean; complete: boolean };
 let latest: SavedAnswer | undefined;
 let saving: Promise<void> = Promise.resolve();
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function watchSave() {
+  if (saveTimer !== undefined || state.saveWarning) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    if (latest && !latest.complete) set({ saveWarning: true });
+  }, 3000);
+  (saveTimer as { unref?: () => void }).unref?.();
+}
 
 function save(answer: SavedAnswer) {
+  if (!answer.complete) watchSave();
   saving = saving.then(async () => {
     if (answer !== latest || answer.complete) return;
     const result = await remember(CACHE_KEY, answer.value);
     answer.durable ||= result !== 'none';
     answer.complete = result === 'both';
+    if (answer !== latest) return;
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    set({ saveWarning: !answer.complete });
   });
   return saving;
 }
 
 /** Tests only: waits for the saves in flight. */
 export const _saved = () => saving;
+export const retryProSave = () => latest ? save(latest) : Promise.resolve();
 
 type Purchase = IAP.Purchase;
 function applyAnswer(id: number, purchases: readonly Purchase[]) {
   answered = id;
   unsure = false;
   const value = purchases.length ? '1' : '0';
-  const answer = latest?.value === value ? latest : { value, durable: false, complete: false };
+  const answer: SavedAnswer = latest?.value === value ? latest : { value, durable: false, complete: false };
   latest = answer;
   const saved = save(answer);
   if (purchases.length) set({ status: 'owned', busy: false, error: null });
@@ -128,6 +144,7 @@ async function owns(): Promise<Purchase[] | null> {
 
 let question = 0;
 let answered = 0;
+let purchaseOpenedAt: number | undefined;
 // Rule 40b: the keychain could not be read at launch, so "nothing remembered" is not known to be true.
 let keychainFailed = false;
 // Rule 42a: the store module loaded but its native half refused the first call (the listeners). That is a build without
@@ -183,10 +200,23 @@ function listen(kit: typeof IAP): boolean {
       if (p.productId !== SKU) return;
       if (p.purchaseState === 'pending') return waiting();
       if (!live(p)) return void refresh(); // a revoked purchase reported: ask Apple, never unlock from it
-      await applyAnswer(++question, [p]);
+      const openedAt = purchaseOpenedAt;
+      purchaseOpenedAt = undefined;
+      const id = ++question;
+      if (openedAt !== undefined && openedAt < answered && state.status === 'free') {
+        const checked = await owns();
+        if (id < answered) return;
+        if (checked !== null) {
+          set({ busy: false });
+          await applyAnswer(id, checked);
+          return;
+        }
+      }
+      await applyAnswer(id, [p]);
     });
     kit.purchaseErrorListener(e => {
       if (isPending(e.code)) return waiting();
+      purchaseOpenedAt = undefined;
       set({ busy: false, error: e.code === kit.ErrorCode.UserCancelled ? null : e.message || NO_STORE });
     });
   } catch {
@@ -271,11 +301,13 @@ export async function buy() {
     return;
   }
   try {
+    purchaseOpenedAt = answered;
     await iap.requestPurchase({ request: { apple: { sku: SKU } }, type: 'in-app' });
   } catch (e) {
     // Usually also reported by purchaseErrorListener; handled here too so a failure is never silent.
     const err = e as { code?: string; message?: string };
     if (isPending(err?.code)) return waiting();
+    purchaseOpenedAt = undefined;
     if (state.status !== 'owned') {
       set({ busy: false, error: err?.code === iap.ErrorCode.UserCancelled ? null : err?.message || NO_STORE });
     }

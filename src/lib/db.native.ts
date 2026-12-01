@@ -38,6 +38,7 @@ const MIGRATIONS = [
   `ALTER TABLE track ADD COLUMN skips INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE track ADD COLUMN last_skipped INTEGER;
    ALTER TABLE track ADD COLUMN no_shuffle INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE unavailable_track (id TEXT PRIMARY KEY NOT NULL, json TEXT NOT NULL);`,
 ];
 
 // [field on Track, column]
@@ -79,6 +80,14 @@ function tx(f: () => void) {
 }
 export const batch = tx;
 
+/** A write and its rollback exercise the main database without changing any stored choices. */
+export function checkWritable() {
+  const d = open();
+  d.execSync('BEGIN IMMEDIATE');
+  try { d.runSync("INSERT OR REPLACE INTO setting (key, value) VALUES ('storage_probe', 'null')"); }
+  finally { d.execSync('ROLLBACK'); }
+}
+
 let problem = 0;
 /** How many stored rows couldn't be read when the app started (0 when all is well). */
 export const loadProblem = () => problem;
@@ -96,7 +105,11 @@ export function loadAll(): Data {
   const smart = d.getAllSync<{ json: string }>('SELECT json FROM smart').map(r => {
     try { return JSON.parse(r.json); } catch { return null; }
   });
-  const { data, bad } = checkData({ tracks: d.getAllSync<Record<string, unknown>>('SELECT * FROM track').map(trackFrom), playlists, smart, settings });
+  const unavailable = d.getAllSync<{ json: string }>('SELECT json FROM unavailable_track').map(r => {
+    try { return { ...JSON.parse(r.json), unavailable: true }; } catch { return null; }
+  });
+  const tracks = [...d.getAllSync<Record<string, unknown>>('SELECT * FROM track').map(trackFrom), ...unavailable];
+  const { data, bad } = checkData({ tracks, playlists, smart, settings });
   problem = bad + unparsed;
   return data;
 }
@@ -105,13 +118,26 @@ export function loadAll(): Data {
 export function putTracks(ts: readonly Track[]) {
   if (!ts.length) return;
   const d = open();
-  tx(() => { for (const t of ts) d.runSync(PUT_TRACK, trackRow(t)); });
+  tx(() => {
+    for (const t of ts) {
+      if (t.unavailable) {
+        d.runSync('INSERT OR REPLACE INTO unavailable_track (id, json) VALUES (?, ?)', t.id, JSON.stringify(t));
+        d.runSync('DELETE FROM track WHERE id = ?', t.id);
+      } else {
+        d.runSync(PUT_TRACK, trackRow(t));
+        d.runSync('DELETE FROM unavailable_track WHERE id = ?', t.id);
+      }
+    }
+  });
 }
 
 export function delTracks(ids: readonly string[]) {
   if (!ids.length) return;
   const d = open();
-  tx(() => { for (const id of ids) d.runSync('DELETE FROM track WHERE id = ?', id); });
+  tx(() => { for (const id of ids) {
+    d.runSync('DELETE FROM track WHERE id = ?', id);
+    d.runSync('DELETE FROM unavailable_track WHERE id = ?', id);
+  } });
 }
 
 export function putPlaylist(p: Playlist) {
@@ -139,9 +165,10 @@ export function replaceAll(next: Data) {
   const d = open();
   tx(() => {
     d.runSync('DELETE FROM track');
+    d.runSync('DELETE FROM unavailable_track');
     d.runSync('DELETE FROM playlist');
     d.runSync('DELETE FROM smart');
-    for (const t of next.tracks) d.runSync(PUT_TRACK, trackRow(t));
+    putTracks(next.tracks);
     next.playlists.forEach(putPlaylist);
     next.smart.forEach(putSmart);
   });

@@ -11,8 +11,8 @@ import { freeName, kindOf, safeName } from './formats';
 import type { Track } from './library';
 import { newId } from './model';
 import { covers, music } from './paths.native';
-import { coverName, freshen, identity, reconcile, wanted, type Found } from './scan';
-import { applyScan, getData, libraryDamaged, libraryUnreadable } from './store';
+import { coverName, freshen, identity, reconcile, sameSong, wanted, type Found } from './scan';
+import { applyScan, getData, getSavedData, libraryDamaged, libraryUnreadable, savedLibraryVersion, savingBlocked } from './store';
 import { readTags } from './tags';
 
 // ---- progress the screens can show ("Adding songs: 120 of 400") ----
@@ -115,6 +115,9 @@ export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
 let running: Promise<ScanOutcome> | null = null;
 let again = false;
 let againFresh = false;
+let folderVersion = 0;
+let protectionVersion = 0;
+export function invalidateScan() { folderVersion++; }
 
 /**
  * Matches the library to the folder. Safe to call often: calls during a scan fold into one more scan after it.
@@ -126,16 +129,19 @@ export function scan(fresh = false): Promise<ScanOutcome> {
     againFresh ||= fresh;
     return running;
   }
+  setProgress({ busy: true, done: 0, total: 0 });
   running = (async () => {
     let outcome: ScanOutcome;
     do {
       again = false;
+      const version = folderVersion;
       outcome = await scanOnce(fresh);
+      if (outcome === 'ok' && version === folderVersion) protectionVersion = version;
       fresh = againFresh;
       againFresh = false;
     } while (again);
     return outcome;
-  })().finally(() => { running = null; setProgress({ checked: true }); });
+  })().finally(() => { running = null; setProgress({ busy: false, checked: true }); });
   return running;
 }
 
@@ -144,7 +150,15 @@ const BATCH = 25;
 async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
   // Never on the strength of an empty stand-in: every song would look new and lose its plays and playlists.
   if (libraryUnreadable()) return 'unreadable';
+  const library = savedLibraryVersion();
+  const folder = folderVersion;
   try { await emptyInbox(); } catch (e) { console.warn('inbox', e); }
+  const outdated = () => {
+    const stale = folder !== folderVersion || library !== savedLibraryVersion();
+    if (stale && folder === folderVersion) again = true;
+    return stale;
+  };
+  if (outdated()) return 'failed';
   let files: { found: Found; file: File }[];
   try {
     files = listAll(music());
@@ -154,9 +168,23 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
     return 'failed'; // a folder that can't be listed is not an empty folder
   }
   const byPath = new Map(files.map(f => [f.found.file, f.file]));
-  const tracks = getData().tracks;
-  const r = reconcile(tracks, files.map(f => f.found));
+  const tracks = getSavedData().tracks;
   const old = new Map(tracks.map(t => [t.id, t]));
+  const paths = new Map<string, Track>();
+  for (const t of tracks) {
+    const key = t.file.normalize('NFC').toLowerCase();
+    if (!paths.has(key) || !t.unavailable) paths.set(key, t);
+  }
+  const r = reconcile([...paths.values()], files.map(f => f.found));
+  const sameIdentity = (before: Track | undefined, after: Track | undefined) => !!before && !!after &&
+    before.file === after.file && before.mtime === after.mtime && before.size === after.size && before.unavailable === after.unavailable;
+  const latestRows = () => new Map(getSavedData().tracks.map(t => [t.id, t]));
+  const stillCurrent = (id: string, now: Map<string, Track>) => sameIdentity(old.get(id), now.get(id));
+  const returnRows = (rows: Track[], now: Map<string, Track>) => rows.map(row => {
+    if (old.has(row.id) || row.tagsOk === false) return row;
+    const prior = tracks.find(t => t.unavailable && t.file === row.file && sameSong(t, row) && stillCurrent(t.id, now));
+    return prior ? { ...row, id: prior.id } : row;
+  });
 
   const put: Track[] = [];
   // One rule (scan.ts identity) decides whether a moved, renamed or replaced file is still the song the library knew:
@@ -169,7 +197,7 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
     let row: Track | null = null;
     try { row = file ? await readRow(file, m.found.file, keep(was)) : null; } catch (e) { console.warn('rename check', e); }
     const v = identity(m.how, was, row);
-    if (v === 'same' && row) put.push(row);
+    if (v === 'same' && row) put.push({ ...row, unavailable: false });
     else if (v === 'new') { r.gone.push(m.known); r.added.push(m.found); }
   }
   type Job = { path: string; base: Partial<Track>; was?: Track; how?: 'changed' | 'same' };
@@ -177,12 +205,16 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
     ...r.added.map(f => ({ path: f.file, base: {} })),
     ...r.changed.map(c => ({ path: c.found.file, base: keep(old.get(c.known.id)!), was: old.get(c.known.id)!, how: 'changed' as const })),
     // Every file on Rebuild; otherwise only those whose tags couldn't be read last time.
-    ...r.same.filter(k => fresh || old.get(k.id)!.tagsOk === false)
-      .map(k => ({ path: k.file, base: keep(old.get(k.id)!), was: old.get(k.id)!, how: 'same' as const })),
+    ...r.same.filter(k => fresh || old.get(k.id)!.tagsOk === false || old.get(k.id)!.unavailable)
+      .map(k => ({ path: k.file, base: keep(old.get(k.id)!), was: old.get(k.id)!, how: old.get(k.id)!.unavailable ? 'changed' as const : 'same' as const })),
   ];
   const reread = new Set(toRead.map(x => x.base.id).filter((id): id is string => !!id));
   try {
-    applyScan(freshen(put, getData().tracks, new Set(put.map(t => t.id))), r.gone.map(k => k.id));
+    if (outdated()) return 'failed';
+    const now = latestRows();
+    const movesReady = put.filter(t => stillCurrent(t.id, now));
+    applyScan(freshen(movesReady, [...now.values()], new Set(movesReady.map(t => t.id))), [],
+      r.gone.filter(k => stillCurrent(k.id, now)).map(k => k.id));
   } catch (e) {
     console.warn('scan save', e);
     setProgress({ busy: false, error: e instanceof Error ? e.message : 'Some songs could not be added. Try again.' });
@@ -201,15 +233,19 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
       if (file) {
         const row = await readRow(file, path, base);
         const v = was && how ? identity(how, was, row) : 'same';
-        if (v === 'same') batch.push(row);
+        if (v === 'same') batch.push({ ...row, unavailable: false });
         else if (v === 'new' && was) replaced.push({ oldId: was.id, row: { ...row, ...NO_HISTORY, id: newId(), addedAt: Date.now() } });
         // 'retry': the old row keeps its tags and its old size and date, so the next scan reads the file again
       }
       if (batch.length + replaced.length >= BATCH || i === toRead.length - 1) {
-        const now = getData().tracks;
+        if (outdated()) return 'failed';
+        const now = latestRows();
         // Only if the old song is still the one at that path (a restore or delete may have moved on meanwhile).
-        const still = replaced.filter(x => now.some(t => t.id === x.oldId && t.file === x.row.file));
-        applyScan([...freshen(batch, now, reread), ...still.map(x => x.row)], still.map(x => x.oldId)); // fills in as it goes
+        const still = replaced.filter(x => stillCurrent(x.oldId, now));
+        const marked = returnRows(batch.filter(t => !old.has(t.id) || stillCurrent(t.id, now)), now);
+        const replacements = returnRows(still.map(x => x.row), now);
+        applyScan([...freshen(marked, [...now.values()], reread), ...freshen(replacements, [...now.values()].filter(t =>
+          !still.some(x => x.oldId === t.id)), reread)], [], still.map(x => x.oldId));
         batch = [];
         replaced = [];
         setProgress({ done: i + 1 });
@@ -234,9 +270,9 @@ export function tidyCovers(after: ScanOutcome = 'ok') {
   // Not while a scan runs or after one that didn't finish: covers it saved belong to songs it hasn't stored yet. Not
   // while any song row couldn't be read either: that song may still use a cover (43dh).
   const why = libraryUnreadable() ? 'library unreadable' : libraryDamaged() ? 'damaged song rows' : running ? 'scan running'
-    : after !== 'ok' ? `scan ${after}` : null;
+    : savingBlocked() ? 'save blocked' : after !== 'ok' ? `scan ${after}` : null;
   if (why) { console.warn('tidy covers skipped:', why); return; }
-  const used = new Set(getData().tracks.map(t => t.art).filter(Boolean));
+  const used = new Set(getSavedData().tracks.map(t => t.art).filter(Boolean));
   try {
     const dir = covers();
     if (!dir.exists) return;
@@ -304,22 +340,24 @@ async function copyIn(result: File[]): Promise<ImportResult> {
 }
 
 /** How a delete went: 'changed' means nothing was deleted, because the file is no longer the one the user confirmed. */
-export type DeleteOutcome = ScanOutcome | 'changed';
+export type DeleteOutcome = ScanOutcome | 'changed' | 'retry';
 
 /** Exactly which file a Delete question was about: its size, date and a fingerprint of its contents. */
-export type FileVersion = { size: number; mtime: number; digest: string };
+export type FileVersion = { size: number; mtime: number; digest: string; folder: number; library: number };
 
 /**
  * The song's file as it is right now, taken when Delete is offered. Null when it cannot be pinned down (no date, or
  * the contents could not be read): such a file is never deleted, since what was confirmed is not known.
  */
 export async function fileVersion(t: Track): Promise<FileVersion | null> {
+  const folder = folderVersion;
+  const library = savedLibraryVersion();
   try {
     const f = new File(music(), ...t.file.split('/'));
     if (!f.exists) return null;
     const mtime = f.modificationTime ?? null;
     if (mtime == null) return null;
-    return { size: f.size ?? 0, mtime, digest: await f.digest('MD5') };
+    return { size: f.size ?? 0, mtime, digest: await f.digest('MD5'), folder, library };
   } catch {
     return null;
   }
@@ -332,20 +370,26 @@ export async function fileVersion(t: Track): Promise<FileVersion | null> {
  * and the file now matching that, contents included. Anything else is never deleted in its place.
  */
 export async function deleteSongFile(t: Track, seen: FileVersion | null): Promise<DeleteOutcome> {
+  const blocked = () => savingBlocked() || folderVersion !== protectionVersion || running !== null;
+  const currentCheck = () => !!seen && seen.folder === folderVersion && seen.library === savedLibraryVersion();
+  if (blocked()) return 'retry';
+  if (!currentCheck()) return 'changed';
   const rowSame = () => {
     const now = getData().tracks.find(x => x.id === t.id);
     return !!now && now.file === t.file && now.size === t.size && now.mtime === t.mtime;
   };
   if (!rowSame()) return 'changed';
   const f = new File(music(), ...t.file.split('/'));
-  if (!f.exists) return scan(); // already gone: the scan takes it out of the library
+  if (!f.exists) return 'changed';
   if (!seen || seen.size !== t.size || (t.mtime != null && seen.mtime !== t.mtime)) return 'changed';
   const v = await fileVersion(t);
+  if (blocked()) return 'retry';
   if (!v || v.size !== seen.size || v.mtime !== seen.mtime || v.digest !== seen.digest) return 'changed';
   // Rule 43ff: asked again after the wait for the fingerprint, right before the delete (a scan or a restore may have
   // rewritten the song's row meanwhile).
-  if (!rowSame()) return 'changed';
+  if (!currentCheck() || !rowSame()) return 'changed';
   f.delete();
+  applyScan([], [t.id]);
   return scan();
 }
 
@@ -354,6 +398,7 @@ export function watchFolder(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const sub = music().watch(() => {
+      invalidateScan();
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { void scan(); }, 1500); // a copy of 300 files is many events; wait for it to settle
     });

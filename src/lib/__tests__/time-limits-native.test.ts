@@ -47,6 +47,7 @@ jest.mock('expo-file-system', () => {
   class File {
     path: string;
     constructor(dir: { path: string } | string, name?: string) { this.path = typeof dir === 'string' ? dir : `${dir.path}/${name}`; }
+    get name() { return this.path.split('/').pop()!; }
     get exists() { return mockFiles.has(this.path); }
     create() { mockFiles.set(this.path, ''); }
     delete() { mockFiles.delete(this.path); }
@@ -59,7 +60,7 @@ jest.mock('expo-file-system', () => {
     async text() { return mockFiles.get(this.path) ?? ''; }
     async move(to: File) { mockFiles.set(to.path, mockFiles.get(this.path)!); mockFiles.delete(this.path); this.path = to.path; }
   }
-  class Directory { path = 'support'; exists = true; create() {} }
+  class Directory { path = 'support'; exists = true; create() {} list() { return [...mockFiles.keys()].map(p => new File(p)); } }
   return { File, Directory };
 });
 jest.mock('../paths.native', () => {
@@ -71,6 +72,7 @@ type Pro = typeof import('../pro.native');
 const load = (): Pro => { let m!: Pro; jest.isolateModules(() => { m = require('../pro.native'); }); return m; }; // eslint-disable-line @typescript-eslint/no-require-imports -- a fresh copy per launch
 const owned = [{ productId: SKU_, purchaseState: 'purchased' }];
 const COPY = 'support/.pro.saved';
+const diskValue = () => [...mockFiles].filter(([k]) => !k.endsWith('.tmp')).map(([, value]) => value);
 const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -119,7 +121,7 @@ test('a keychain write that never answers does not hold the next save, and never
   expect(p.isPro()).toBe(false);
   await wait(7000); // the stalled write runs out; the refund's save goes ahead
   expect(mockKeychain.value ?? '').toMatch(/^0@/);
-  expect(mockFiles.get(COPY) ?? '').toMatch(/^0@/);
+  expect(diskValue()).toEqual([expect.stringMatching(/^0@/)]);
   slow.release(); // the old "bought" write lands now
   await wait(100);
   expect(mockKeychain.value ?? '').toMatch(/^0@/); // the newest answer was written again after it
@@ -134,11 +136,30 @@ test('a file write that runs out of time never moves over a newer copy', async (
   mockIap.getAvailablePurchases.mockImplementation(async () => []);
   await p.refresh();
   await wait(7000);
-  expect(mockFiles.get(COPY) ?? '').toMatch(/^0@/);
+  expect(diskValue()).toEqual([expect.stringMatching(/^0@/)]);
   slow.release();
   await wait(100);
-  expect(mockFiles.get(COPY) ?? '').toMatch(/^0@/);
+  expect(diskValue()).toEqual([expect.stringMatching(/^0@/)]);
   expect([...mockFiles.keys()].filter(k => k.endsWith('.tmp'))).toEqual([]);
+});
+
+test('43dr and 43dv: a suspended Pro write warns from the first unsaved change; the queued refund clears it', async () => {
+  const slow = hold<void>();
+  mockKeychain.writeHold = slow.promise;
+  mockFileHold.write = slow.promise;
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  await wait(2500);
+  expect(p._state().saveWarning).toBe(false);
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  await p.refresh();
+  await wait(600);
+  expect(p._state().saveWarning).toBe(true);
+  slow.release();
+  await wait(100);
+  expect(p._state().saveWarning).toBe(false);
+  expect(p.isPro()).toBe(false);
 });
 
 test('an App Store check that never answers leaves "checking" after the limit, and its late "owned" is dropped', async () => {

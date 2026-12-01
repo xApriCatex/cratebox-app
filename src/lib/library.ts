@@ -28,6 +28,8 @@ export type Track = {
   mtime?: number | null;
   /** False when the file couldn't be opened to read its tags; the next scan tries again. */
   tagsOk?: boolean;
+  /** A file discovery couldn't find this recording. Its saved choices remain. */
+  unavailable?: boolean;
   /** Times skipped early (Next pressed after 2 and before 20 seconds), and when last. */
   skips?: number;
   lastSkipped?: number | null;

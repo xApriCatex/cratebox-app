@@ -5,7 +5,7 @@
 import { makeBackup } from './backup';
 import { isPro } from './pro';
 import { shareText } from './share';
-import { getData, libraryDamaged, libraryUnreadable } from './store';
+import { getSavedData, libraryDamaged, libraryUnreadable } from './store';
 
 export type SaveBackup = 'shared' | 'pro' | 'unreadable' | 'damaged';
 
@@ -23,6 +23,6 @@ export async function saveBackupFile(at = new Date(), partial = false): Promise<
   if (!isPro()) return 'pro';
   if (libraryUnreadable()) return 'unreadable';
   if (!partial && libraryDamaged() > 0) return 'damaged';
-  const shared = await shareText(makeBackup(getData()), backupName(at), 'application/json', isPro);
+  const shared = await shareText(makeBackup(getSavedData()), backupName(at), 'application/json', isPro);
   return shared ? 'shared' : 'pro';
 }

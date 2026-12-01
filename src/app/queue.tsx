@@ -31,7 +31,7 @@ export default function QueuePage() {
             <View style={st.upNext}>
               <Text style={[st.h, { flex: 1 }]} accessibilityRole="header">Up next · {after} {after === 1 ? 'song' : 'songs'}{q.repeat === 'all' ? ', then from the start' : ''}</Text>
               {/* One tap, no "are you sure": the playing song carries on, and what was cleared is only a queue. */}
-              <Pressable onPress={() => { let ok = false; if (attempt(() => { ok = P.clearUpcoming(); }, "Couldn't change the queue") && ok) setFlash('Cleared Up Next'); }} accessibilityRole="button"
+              <Pressable onPress={() => { let ok = false; if (attempt(() => { ok = P.clearUpcoming(q); }, "Couldn't change the queue") && ok) setFlash('Cleared Up Next'); }} accessibilityRole="button"
                 accessibilityLabel="Clear Up Next" hitSlop={8} style={({ pressed }) => [st.clear, pressed && { opacity: 0.6 }]}>
                 <Text style={[st.clearText, { color: c.accent }]}>Clear</Text>
               </Pressable>

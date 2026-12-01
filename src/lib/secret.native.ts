@@ -68,65 +68,84 @@ async function writeTries(key: string, value: string, gaveUp: () => boolean): Pr
   return false;
 }
 
-// ---- a value kept in two places (APP-CHECKLIST 43be) ----
-// The paid unlock is kept in the keychain and in a small file in the app's own storage (Library/Application Support,
-// never shown in the Files app). Each copy is written whole (the file under a temporary name, then renamed), and each
-// carries when it was written, so the newer of the two always wins: one store refusing its write never loses a purchase,
-// and a refund saved to only one of them is never outvoted by an older "bought".
+// Paid access has two stores. File writes publish a new stamped path; Expo's overwrite move removes
+// the destination before moving, so it cannot safely replace the only good file.
+type Stamp = { value: string; at: number };
 let lastAt = 0;
-const stamp = (value: string) => { lastAt = Math.max(Date.now(), lastAt + 1); return `${value}@${lastAt}`; };
-function unstamp(raw: string | null): { value: string; at: number } | null {
-  if (raw == null) return null;
-  const i = raw.lastIndexOf('@');
-  if (i < 0) return { value: raw, at: 0 }; // written before copies were stamped: older than any stamped one
-  return { value: raw.slice(0, i), at: Number(raw.slice(i + 1)) || 0 };
+function unstamp(raw: string | null | undefined): Stamp | null {
+  const match = /^(0|1)(?:@([1-9][0-9]*))?$/.exec(raw ?? '');
+  if (!match) return null;
+  const at = Number(match[2] ?? 0);
+  return Number.isSafeInteger(at) ? { value: match[1], at } : null;
 }
 
-const copyFile = (key: string) => new File(support(), `.${key}.saved`);
-
-function readCopy(key: string): Promise<string | null | undefined> {
-  return limited(async () => {
-    const f = copyFile(key);
-    return f.exists ? await f.text() : null;
-  }, undefined);
+const prefix = (key: string) => `.${key}.saved`;
+function copies(key: string): File[] {
+  const dir = support();
+  const base = prefix(key);
+  return dir.exists ? dir.list().filter((f): f is File => f instanceof File &&
+    (f.name === base || (f.name.startsWith(base + '.') && /^[0-9]+$/.test(f.name.slice(base.length + 1))))) : [];
 }
 
-function writeCopy(key: string, raw: string): Promise<boolean> {
+function readCopy(f: File): Promise<Stamp | null> {
+  return limited(async () => unstamp(await f.text()), null);
+}
+
+function newer(a: Stamp | null, b: Stamp | null) {
+  if (!a) return b;
+  if (!b) return a;
+  return b.at > a.at || (b.at === a.at && b.value === '0') ? b : a;
+}
+
+function writeCopy(key: string, raw: string, at: number): Promise<boolean> {
   return limited(async gaveUp => {
     const dir = support();
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    // A temporary name of its own per write: two writes in flight never share (and cut short) one temporary file.
-    const tmp = new File(dir, `.${key}.saved.${raw.slice(raw.lastIndexOf('@') + 1)}.tmp`);
-    if (tmp.exists) tmp.delete();
-    tmp.create();
-    await tmp.write(raw);
-    // Rule 43fc: a write that ran out of time never lands afterwards over a newer one.
-    if (gaveUp()) {
-      tmp.delete();
-      return false;
+    const old = copies(key);
+    const target = new File(dir, `${prefix(key)}.${at}`);
+    const tmp = new File(dir, `${prefix(key)}.${at}.tmp`);
+    let published = false;
+    try {
+      tmp.create();
+      await tmp.write(raw);
+      if (gaveUp()) return false;
+      await tmp.move(target);
+      published = true;
+    } finally {
+      if (!published) {
+        try { if (tmp.exists) tmp.delete(); } catch (e) { console.warn('Pro temporary copy', e); }
+      }
     }
-    await tmp.move(copyFile(key), { overwrite: true });
+    // The newest answer is durable now. Only known older copies may be swept.
+    if (!gaveUp()) void Promise.all(old.map(async file => {
+      const saved = await readCopy(file);
+      if (saved && saved.at < at) {
+        try { file.delete(); } catch (e) { console.warn('Pro old copy', e); }
+      }
+    }));
     return true;
   }, false);
 }
 
-/** Saves a value in both places. 'both' when each has it, 'one' when only one took it, 'none' when neither did. */
+/** Saves a value in both stores and reports how many accepted it. */
 export async function remember(key: string, value: string): Promise<'both' | 'one' | 'none'> {
-  const raw = stamp(value);
-  const [a, b] = await Promise.all([writeSecret(key, raw), writeCopy(key, raw)]);
+  lastAt = Math.max(Date.now(), lastAt + 1);
+  const raw = `${value}@${lastAt}`;
+  const [a, b] = await Promise.all([writeSecret(key, raw), writeCopy(key, raw, lastAt)]);
   return a && b ? 'both' : a || b ? 'one' : 'none';
 }
 
-/**
- * The newest saved value; null when neither place has one; undefined when that isn't known (a place that couldn't be
- * read, and the other has nothing), so "nothing saved" is never assumed from a failed read.
- */
+/** Chooses the newest readable answer. An empty or malformed copy is an unsuccessful read. */
 export async function recall(key: string): Promise<string | null | undefined> {
-  const [a, b] = await Promise.all([readSecret(key), readCopy(key)]);
-  const x = unstamp(a ?? null);
-  const y = unstamp(b ?? null);
-  for (const s of [x, y]) if (s) lastAt = Math.max(lastAt, s.at);
-  if (x && y) return x.at >= y.at ? x.value : y.value;
-  if (x || y) return (x ?? y)!.value;
-  return a === undefined || b === undefined ? undefined : null;
+  let files: File[];
+  let unreadable = false;
+  try { files = copies(key); } catch { files = []; unreadable = true; }
+  const [raw, ...disk] = await Promise.all([readSecret(key), ...files.map(readCopy)]);
+  const keychain = unstamp(raw);
+  const latest = disk.reduce(newer, keychain);
+  if (latest) {
+    lastAt = Math.max(lastAt, latest.at);
+    return latest.value;
+  }
+  return raw !== null || unreadable || disk.some(v => v === null) ? undefined : null;
 }

@@ -31,6 +31,19 @@ function block(sql: string) {
 const refuse = (when: string) => block(`CREATE TRIGGER robot_block ${when} BEGIN SELECT RAISE(FAIL, 'disk full (test)'); END`);
 const unblock = () => block('DROP TRIGGER IF EXISTS robot_block');
 
+it('43bt: songs hidden by discovery retain their playlist place and rating across a restart and a return', () => {
+  const s = seeded();
+  s.setRating('a', 5);
+  s.applyScan([], [], ['a']);
+  const restarted = launch();
+  expect(restarted.getData().tracks.map(t => t.id)).toEqual(['b', 'c']);
+  expect(restarted.getData().playlists[0].items).toEqual(['a', 'b']);
+  const kept = restarted.getSavedData().tracks.find(t => t.id === 'a')!;
+  expect(kept).toMatchObject({ id: 'a', rating: 5, unavailable: true });
+  restarted.applyScan([{ ...kept, unavailable: false }], []);
+  expect(launch().getData().tracks.find(t => t.id === 'a')?.rating).toBe(5);
+});
+
 /** The library as stored: every song by id with its title and plays, every playlist by id with its songs. */
 const shape = (s: Store) => ({
   tracks: s.getData().tracks.map(t => [t.id, t.title, t.plays]).sort(),

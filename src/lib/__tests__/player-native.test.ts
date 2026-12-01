@@ -119,6 +119,16 @@ test('a queue change that cannot be saved says so and reports failure', () => {
   expect(mockStore.flash).toEqual(['No room left']);
 });
 
+test('43dm: Clear Up Next cannot clear a song that was added since the tap target was drawn', () => {
+  const shown = mockStore.data.settings.queue!;
+  P.playNext('a');
+  const withNewSong = mockStore.data.settings.queue;
+  expect(P.clearUpcoming(shown)).toBe(false);
+  expect(mockStore.data.settings.queue).toBe(withNewSong);
+  expect(P.clearUpcoming(withNewSong!)).toBe(true);
+  expect(mockStore.data.settings.queue!.order).toEqual(['a']);
+});
+
 test('Next after a short listen is a skip, but only once the move has really happened', () => {
   mockPl.playing = true;
   for (let t = 0; t <= 6; t += 0.5) { mockPl.currentTime = t; tick({ currentTime: t, playing: true, duration: 300 }); jest.advanceTimersByTime(500); }

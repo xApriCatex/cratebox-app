@@ -41,7 +41,8 @@ export function isTrack(t: unknown): t is Track {
     && optNum(x.lastPlayed) && num(x.rating) && x.rating >= 0 && x.rating <= 5
     && (x.mtime === undefined || optNum(x.mtime)) && (x.tagsOk === undefined || typeof x.tagsOk === 'boolean')
     && (x.skips === undefined || (num(x.skips) && x.skips >= 0)) && (x.lastSkipped === undefined || optNum(x.lastSkipped))
-    && (x.noShuffle === undefined || typeof x.noShuffle === 'boolean');
+    && (x.noShuffle === undefined || typeof x.noShuffle === 'boolean')
+    && (x.unavailable === undefined || typeof x.unavailable === 'boolean');
 }
 
 export function isPlaylist(p: unknown): p is Playlist {

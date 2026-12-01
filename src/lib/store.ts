@@ -21,7 +21,16 @@ let damaged = 0;
 function store<T>(step: () => T): T {
   if (readFailed && !retryRead()) throw new Error(READ_FAILED);
   if (justRecovered) { justRecovered = false; throw new Error(READ_BACK); }
-  try { return step(); } catch (e) { console.warn('storage', e); throw new Error(SAVE_FAILED); }
+  try {
+    const result = step();
+    setNotice({ saveFailed: false });
+    return result;
+  } catch (e) {
+    console.warn('storage', e);
+    setNotice({ saveFailed: true });
+    listeners.forEach(l => l());
+    throw new Error(SAVE_FAILED);
+  }
 }
 
 function firstRead(): Data {
@@ -29,20 +38,36 @@ function firstRead(): Data {
 }
 let data: Data = firstRead();
 damaged = readFailed ? 0 : db.loadProblem();
+let visible = project(data);
+let libraryVersion = 0;
 const listeners = new Set<() => void>();
 
 export function retryRead(): boolean {
   if (!readFailed) return true;
-  try { data = db.loadAll(); } catch { return false; }
+  let next: Data;
+  try { next = db.loadAll(); } catch { return false; }
   readFailed = false; justRecovered = true;
   damaged = db.loadProblem();
-  setNotice({ readFailed: false, problem: db.loadProblem() });
-  listeners.forEach(l => l());
+  setNotice({ readFailed: false, problem: damaged });
+  commit(next);
   return true;
 }
 
+function project(next: Data, previous?: Data, previousView?: Data): Data {
+  const tracks = previous?.tracks === next.tracks && previousView ? previousView.tracks
+    : next.tracks.some(t => t.unavailable) ? next.tracks.filter(t => !t.unavailable) : next.tracks;
+  if (tracks === next.tracks) return next;
+  const saved = next.settings.queue;
+  const hidden = new Set(next.tracks.filter(t => t.unavailable).map(t => t.id));
+  const queue = saved ? dropMissing(saved, id => !hidden.has(id)) : saved;
+  return { ...next, tracks, settings: queue === saved ? next.settings
+    : { ...next.settings, queue, position: current(queue ?? EMPTY) === current(saved ?? EMPTY) ? next.settings.position : 0 } };
+}
+
 function commit(next: Partial<Data>) {
+  const previous = data;
   data = { ...data, ...next };
+  visible = project(data, previous, visible);
   listeners.forEach(l => l());
 }
 
@@ -52,28 +77,44 @@ function subscribe(l: () => void) {
 }
 
 export const onChange = (l: () => void) => subscribe(l);
-export const useData = (): Data => useSyncExternalStore(subscribe, () => data, () => data);
-export const getData = (): Data => data;
+export const useData = (): Data => useSyncExternalStore(subscribe, () => visible, () => visible);
+export const getData = (): Data => visible;
+export const getSavedData = (): Data => data;
+export const savedLibraryVersion = () => libraryVersion;
 /** True while the saved library could not be read: nothing may be deleted on the strength of the empty stand-in. */
 export const libraryUnreadable = () => readFailed;
 /** How many saved items were damaged and left out of the library as read (0 when all of it read cleanly). */
 export const libraryDamaged = () => (readFailed ? 0 : damaged);
 
-type Notice = { flash: { text: string; at: number } | null; problem: number; readFailed: boolean };
-let notice: Notice = { flash: null, problem: readFailed ? 0 : db.loadProblem(), readFailed };
+type Notice = { flash: { text: string; at: number } | null; problem: number; readFailed: boolean; saveFailed: boolean };
+let notice: Notice = { flash: null, problem: readFailed ? 0 : db.loadProblem(), readFailed, saveFailed: false };
 function setNotice(n: Partial<Notice>) { notice = { ...notice, ...n }; }
 export const useNotices = (): Notice => useSyncExternalStore(subscribe, () => notice, () => notice);
+export const savingBlocked = () => notice.readFailed || notice.saveFailed;
+
+export function retrySaving() {
+  if (!retryRead()) return false;
+  justRecovered = false;
+  if (!notice.saveFailed) return true;
+  try { store(db.checkWritable); } catch { return false; }
+  listeners.forEach(l => l());
+  return true;
+}
 export function dismissProblem() { setNotice({ problem: 0 }); commit({}); }
 export function setFlash(text: string) { setNotice({ flash: { text, at: Date.now() } }); commit({}); }
 
 // ---- songs ----
 /**
- * The result of a folder scan: rows to add or update, and songs whose files are gone. Gone songs also leave every
- * playlist and the queue, so nothing points at a file that isn't there.
+ * Discovery hides unavailable songs without removing their saved choices. Only a user-confirmed deletion prunes
+ * the saved queue and playlists.
  */
-export function applyScan(put: readonly Track[], gone: readonly string[]) {
-  if (!put.length && !gone.length) return;
+export function applyScan(put: readonly Track[], gone: readonly string[], hide: readonly string[] = []) {
+  const putIds = new Set(put.map(t => t.id));
   const goneSet = new Set(gone);
+  const hidden = new Set(hide);
+  const sidelined = data.tracks.filter(t => hidden.has(t.id) && !t.unavailable && !putIds.has(t.id) && !goneSet.has(t.id))
+    .map(t => ({ ...t, unavailable: true }));
+  if (!put.length && !gone.length && !sidelined.length) return;
   const playlists = data.playlists
     .filter(p => p.items.some(id => goneSet.has(id)))
     .map(p => ({ ...p, items: p.items.filter(id => !goneSet.has(id)), updatedAt: Date.now() }));
@@ -82,16 +123,17 @@ export function applyScan(put: readonly Track[], gone: readonly string[]) {
   // The playing song gone: the one that takes its place starts from the beginning, not at the gone song's second.
   const resetPosition = !!q && current(queue ?? EMPTY) !== current(q);
   store(() => db.batch(() => {
+    db.putTracks(sidelined);
     db.putTracks(put);
     db.delTracks(gone);
     db.putPlaylists(playlists);
     if (queue !== q) db.putSetting('queue', queue);
     if (resetPosition) db.putSetting('position', 0);
   }));
-  const putIds = new Set(put.map(t => t.id));
+  for (const t of sidelined) putIds.add(t.id);
   const changed = new Map(playlists.map(p => [p.id, p]));
   commit({
-    tracks: [...data.tracks.filter(t => !putIds.has(t.id) && !goneSet.has(t.id)), ...put],
+    tracks: [...data.tracks.filter(t => !putIds.has(t.id) && !goneSet.has(t.id)), ...put, ...sidelined],
     playlists: data.playlists.map(p => changed.get(p.id) ?? p),
     settings: { ...data.settings, queue, ...(resetPosition ? { position: 0 } : {}) },
   });
@@ -129,7 +171,7 @@ export function createPlaylist(name: string, items: string[] = []): Playlist {
   if (!n) throw new Error('Give the playlist a name.');
   const now = Date.now();
   // Read at the moment of saving: a song a scan or restore removed meanwhile never becomes a dead entry (43cj).
-  const have = new Set(data.tracks.map(t => t.id));
+  const have = new Set(visible.tracks.map(t => t.id));
   return savePlaylist({ id: newId(), name: n, items: items.filter(t => have.has(t)), createdAt: now, updatedAt: now });
 }
 
@@ -220,15 +262,19 @@ export function saveQueue(q: Queue | null, resetPosition: boolean) {
   commit({ settings: { ...data.settings, queue: q, ...(resetPosition ? { position: 0 } : {}) } });
 }
 
-/** Where in the song the player is, saved every few seconds without redrawing any screen. Best effort. */
+/** Where in the song the player is, saved every few seconds. Playback can continue when the write is refused. */
 export function savePosition(seconds: number) {
   if (readFailed || !Number.isFinite(seconds) || seconds < 0) return;
-  try { db.putSetting('position', seconds); data.settings.position = seconds; } catch { /* the next save tries again */ }
+  if (data.settings.queue !== visible.settings.queue) return;
+  if (seconds === data.settings.position) return;
+  try { store(() => db.putSetting('position', seconds)); } catch { return; }
+  commit({ settings: { ...data.settings, position: seconds } });
 }
 
 /** Restoring a library backup: the songs' plays and ratings, playlists and smart playlists. */
 export function replaceLibrary(next: Pick<Data, 'tracks' | 'playlists' | 'smart'>) {
   store(() => db.replaceAll({ ...data, ...next }));
+  libraryVersion++;
   damaged = 0;
   setNotice({ problem: 0 }); // the damaged rows the notice was about are gone with the old library (43ch)
   commit(next);

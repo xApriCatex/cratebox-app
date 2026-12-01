@@ -277,6 +277,18 @@ test('43dj: failure from an older check cannot mark a newer successful check uns
   expect(mockIap.getAvailablePurchases).toHaveBeenCalledTimes(calls);
 });
 
+test('43dq: an old purchase-sheet answer is checked again after a newer revocation', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.startPro();
+  await p.buy();
+  await p.refresh();
+  const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+  await onBought(owned[0]);
+  expect(p.isPro()).toBe(false);
+  expect(mockIap.finishTransaction).not.toHaveBeenCalled();
+});
+
 describe('QA re-read 2026-11-24: the remembered purchase and late answers', () => {
   test('a slow "bought" write never lands after the refund that followed it', async () => {
     mockFileRefuse.on = true; // only the keychain takes writes

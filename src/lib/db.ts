@@ -44,6 +44,7 @@ const upsert = <T extends { id: string }>(list: T[], items: readonly T[]) => {
 };
 
 export const loadAll = (): Data => read();
+export const checkWritable = () => write(read());
 /** The phone runs these as one transaction; the browser preview just runs them. */
 export const batch = (f: () => void) => f();
 export const putTracks = (ts: readonly Track[]) => ts.length && edit(d => { d.tracks = upsert(d.tracks, ts); });

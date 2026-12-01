@@ -7,7 +7,7 @@ import type { ProState, RestoreResult } from './pro-common';
 export { FREE_FOREVER, NEEDS_PRO, PRO_FEATURES, type ProState, type RestoreResult, SKU } from './pro-common';
 
 const start = typeof location !== 'undefined' && new URLSearchParams(location.search).get('pro') === '1';
-let state: ProState = { status: start ? 'owned' : 'free', price: '$4.99', product: 'ready', busy: false, error: null };
+let state: ProState = { status: start ? 'owned' : 'free', price: '$4.99', product: 'ready', busy: false, error: null, saveWarning: false };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<ProState>) {
@@ -39,6 +39,7 @@ export async function startPro() {}
 export async function loadPrice() {}
 export async function refresh() {}
 export async function checkIfUnsure() {}
+export async function retryProSave() {}
 
 export async function buy() {
   set({ status: 'owned' });

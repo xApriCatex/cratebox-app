@@ -294,7 +294,7 @@ export const moveInQueue = (from: number, to: number) => apply(Q.move(queue(), f
 export const jumpTo = (i: number) => { const skip = i !== queue().at ? skipIfMoved() : () => {}; if (apply(Q.goTo(queue(), i), true)) skip(); };
 export const setShuffle = (on: boolean) => apply(Q.setShuffle(queue(), on, Math.random, mix()));
 /** Empties Up Next in one tap; the playing song carries on. */
-export const clearUpcoming = () => apply(Q.clearUpcoming(queue()));
+export const clearUpcoming = (shown: Q.Queue) => shown === queue() && apply(Q.clearUpcoming(shown));
 export const cycleRepeat = () => apply({ ...queue(), repeat: Q.cycleRepeat(queue().repeat) });
 
 export function toggle() {

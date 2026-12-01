@@ -117,6 +117,10 @@ async function deleteSong(t: Track) {
   try {
     // The file is gone either way; only a finished scan has taken it out of the library and playlists too.
     const outcome = await deleteSongFile(t, await version);
+    if (outcome === 'retry') {
+      if (await confirm('Nothing was deleted', "Cratebox couldn't check the library safely. Check the music folder before choosing the song again.", 'Try again')) void scan();
+      return;
+    }
     if (outcome === 'changed') {
       notify('Nothing was deleted', `The file of "${t.title}" changed or moved since you chose Delete, so it may be a different song now. Check the song in your library, then delete it again if you still want to.`);
       void scan();

@@ -26,7 +26,7 @@ jest.mock('../store', () => ({
   libraryUnreadable: () => mockState.unreadable,
   libraryDamaged: () => mockState.damaged,
   // What an unreadable library looks like from outside: empty.
-  getData: () => ({ tracks: [], playlists: [], smart: [] }),
+  getSavedData: () => ({ tracks: [], playlists: [], smart: [] }),
 }));
 
 

@@ -11,6 +11,7 @@ export type ProState = {
   product: 'loading' | 'ready' | 'failed';
   busy: boolean;
   error: string | null;
+  saveWarning: boolean;
 };
 
 export type RestoreResult = 'restored' | 'none' | 'failed';

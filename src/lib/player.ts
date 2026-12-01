@@ -26,7 +26,7 @@ export const removeAt = (i: number) => apply(Q.removeAt(queue(), i));
 export const moveInQueue = (from: number, to: number) => apply(Q.move(queue(), from, to));
 export const jumpTo = (i: number) => apply(Q.goTo(queue(), i));
 export const setShuffle = (on: boolean) => apply(Q.setShuffle(queue(), on, Math.random, mix()));
-export const clearUpcoming = () => apply(Q.clearUpcoming(queue()));
+export const clearUpcoming = (shown: Q.Queue) => shown === queue() && apply(Q.clearUpcoming(shown));
 export const cycleRepeat = () => apply({ ...queue(), repeat: Q.cycleRepeat(queue().repeat) });
 export const toggle = () => setNow({ playing: !now.playing && !!Q.current(queue()) });
 export const next = () => { const i = Q.next(queue()); if (i !== null) apply(Q.goTo(queue(), i)); };

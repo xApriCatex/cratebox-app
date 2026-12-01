@@ -20,7 +20,9 @@ jest.mock('../paths.native', () => {
 jest.mock('../tags', () => ({ readTags: jest.fn() }));
 jest.mock('../store', () => ({
   getData: () => ({ tracks: [{ id: 'a', art: 'used.jpg' }], playlists: [] }),
+  getSavedData: () => ({ tracks: [{ id: 'a', art: 'used.jpg' }], playlists: [] }),
   libraryUnreadable: () => false,
+  savingBlocked: () => false,
   libraryDamaged: () => mockState.damaged,
   applyScan: jest.fn(),
 }));

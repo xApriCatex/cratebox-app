@@ -1,6 +1,6 @@
 // QA sweep 2026-11-24 (reports/qa-sweep-2026-11-24-cratebox.md): the scanner, the delete and the import, run against an
 // in-memory folder. Each test names the finding it pins down.
-import { deleteSongFile, fileVersion, importFromFiles, listedCount, scan } from '../importer.native';
+import { deleteSongFile, fileVersion, importFromFiles, invalidateScan, listedCount, scan } from '../importer.native';
 import type { Track } from '../library';
 import type { Tags } from '../tags';
 
@@ -53,10 +53,14 @@ jest.mock('../tags', () => ({ readTags: (_h: unknown, name: string) => mockTags(
 const mockStore = { tracks: [] as Track[], playlists: [] as string[], failWrites: false };
 jest.mock('../store', () => ({
   getData: () => mockStore,
+  getSavedData: () => mockStore,
+  savedLibraryVersion: () => 0,
   libraryUnreadable: () => false,
-  applyScan: (put: Track[], gone: string[]) => {
+  savingBlocked: () => mockStore.failWrites,
+  applyScan: (put: Track[], gone: string[], hide: string[] = []) => {
     if (mockStore.failWrites) throw new Error("Couldn't save the library");
     mockStore.tracks = mockStore.tracks.filter(t => !gone.includes(t.id));
+    mockStore.tracks = mockStore.tracks.map(t => hide.includes(t.id) ? { ...t, unavailable: true } : t);
     mockStore.playlists = mockStore.playlists.filter(id => !gone.includes(id));
     for (const row of put) {
       const i = mockStore.tracks.findIndex(t => t.id === row.id);
@@ -85,6 +89,24 @@ beforeEach(() => {
 });
 
 describe('C1: delete checks the file is still the one confirmed', () => {
+  test('43br: a confirmation from before a folder or foreground change cannot delete after the new scan', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    invalidateScan();
+    expect(await deleteSongFile(song, seen)).toBe('retry');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+    await scan();
+    expect(await deleteSongFile(song, seen)).toBe('changed');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
+
+  test('43dv: a failed library save stops a confirmed file deletion', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    mockStore.failWrites = true;
+    expect(await deleteSongFile(song, seen)).toBe('retry');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
   test('a different recording now at the path is not deleted', async () => {
     mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
     const seen = await fileVersion(song); // Delete offered
@@ -175,10 +197,15 @@ describe('H1: history goes only to the same recording', () => {
     mockFs.set('Music/a.wav', { size: 300, mtime: 2 });
     mockTags.mockResolvedValue({ ...good, title: 'Replacement', artist: 'Someone else', duration: 300 });
     expect(await scan()).toBe('ok');
-    expect(mockStore.tracks).toHaveLength(1);
-    expect(mockStore.tracks[0]).toMatchObject({ file: 'a.wav', title: 'Replacement', plays: 0, rating: 0 });
-    expect(mockStore.tracks[0].id).not.toBe('old');
-    expect(mockStore.playlists).toEqual([]);
+    const [added] = mockStore.tracks.filter(t => !t.unavailable);
+    expect(added).toMatchObject({ file: 'a.wav', title: 'Replacement', plays: 0, rating: 0 });
+    expect(added.id).not.toBe('old');
+    expect(mockStore.tracks.find(t => t.id === 'old')).toMatchObject({ unavailable: true, rating: 5 });
+    expect(mockStore.playlists).toEqual(['old']);
+    mockFs.set('Music/a.wav', { size: 100, mtime: 3 });
+    mockTags.mockResolvedValue(good);
+    expect(await scan()).toBe('ok');
+    expect(mockStore.tracks.filter(t => !t.unavailable)).toEqual([expect.objectContaining({ id: 'old', rating: 5 })]);
   });
 
   test('the same file with its title corrected in a tag editor keeps its history', async () => {
