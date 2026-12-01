@@ -134,6 +134,7 @@ test('43dm: the queue menu cannot remove a newer song that took the old row’s 
   P.playNext('a');
   const withNewSong = mockStore.data.settings.queue;
   expect(P.removeAt(1, shown)).toBe(false);
+  expect(P.moveInQueue(1, 2, shown)).toBe(false);
   expect(mockStore.data.settings.queue).toBe(withNewSong);
 });
 

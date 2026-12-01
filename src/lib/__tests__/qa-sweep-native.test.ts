@@ -148,6 +148,19 @@ describe('C1: delete checks the file is still the one confirmed', () => {
     expect(await deleteSongFile(song, seen)).toBe('retry');
     expect(mockFs.has('Music/a.wav')).toBe(true);
   });
+  test('43bg: a fingerprint that never answers puts a confirmed delete back on Try again', async () => {
+    jest.useFakeTimers();
+    try {
+      mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+      const seen = await fileVersion(song);
+      const { File } = jest.requireMock('expo-file-system');
+      jest.spyOn(File.prototype, 'digest').mockReturnValueOnce(new Promise<string>(() => {}));
+      const deletion = deleteSongFile(song, seen);
+      await jest.advanceTimersByTimeAsync(6500);
+      expect(await deletion).toBe('retry');
+      expect(mockFs.has('Music/a.wav')).toBe(true);
+    } finally { jest.useRealTimers(); }
+  });
   test('a different recording now at the path is not deleted', async () => {
     mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
     const seen = await fileVersion(song); // Delete offered

@@ -15,6 +15,16 @@ const ids = () => `new${++k}`;
 const NOW = 2_000_000_000_000;
 
 describe('library backup', () => {
+  test('43bt: an archived recording keeps its exact backup match when its path has a new recording', () => {
+    const saved = T({ file: 'one.wav', title: 'Old song', rating: 5 });
+    const text = makeBackup({ tracks: [saved], playlists: [], smart: [] }, NOW);
+    const old = { ...saved, rating: 0, unavailable: true };
+    const otherCopy = { ...old, id: 'copy', file: 'another.wav' };
+    const replacement = T({ file: old.file, title: 'New song', duration: 300 });
+    const restored = restoreBackup(text, { tracks: [old, otherCopy, replacement], playlists: [], smart: [] }, ids, NOW);
+    expect(restored.next.tracks.map(t => t.rating)).toEqual([5, 0, 0]);
+  });
+
   test('a different recording at the backed-up path inherits no history or playlist membership', () => {
     const old = T({ file: 'one.wav', title: 'Old', duration: 180, plays: 9, rating: 5 });
     const text = makeBackup({ tracks: [old], playlists: [PL('p', 'Mix', [old.id])], smart: [] }, NOW);

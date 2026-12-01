@@ -179,6 +179,17 @@ test('43bu: Buy cannot order without a fresh price and retries a failed fetch', 
   expect(mockIap.requestPurchase).toHaveBeenCalledTimes(1);
 });
 
+test('43bu: an in-flight Buy stops when a price refresh starts before it reaches the store', async () => {
+  mockIap.fetchProducts.mockResolvedValue([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.loadPrice();
+  const buying = p.buy();
+  const refreshPrice = p.loadPrice();
+  await Promise.all([buying, refreshPrice]);
+  expect(mockIap.requestPurchase).not.toHaveBeenCalled();
+  expect(p._state().busy).toBe(false);
+});
+
 test('43bq: a purchase event unlocks offline but is left unfinished until a copy is saved', async () => {
   const p = load();
   mockIap.initConnection.mockResolvedValue(false);

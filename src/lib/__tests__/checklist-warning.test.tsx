@@ -4,6 +4,7 @@ import { Text } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import NotFound from '../../app/+not-found';
+import ProScreen from '../../app/pro';
 import QueuePage from '../../app/queue';
 import SmartEdit from '../../app/smart-edit';
 import { Missing } from '../../components/detail';
@@ -35,7 +36,11 @@ jest.mock('../importer', () => ({
   invalidateScan: jest.fn(),
 }));
 jest.mock('../player', () => ({ startPlayer: jest.fn() }));
-jest.mock('../pro', () => ({ ...jest.requireActual('../pro-common'), startPro: jest.fn(), usePro: () => ({ pro: false }) }));
+const mockPaywall = { pro: false, price: null as string | null, product: 'loading' };
+jest.mock('../pro', () => ({
+  ...jest.requireActual('../pro-common'), startPro: jest.fn(), usePro: () => mockPaywall,
+  loadPrice: jest.fn(), checkIfUnsure: jest.fn(),
+}));
 jest.mock('../share', () => ({ sweepShares: jest.fn() }));
 jest.mock('../db', () => {
   const db = { refuse: true, readRefused: true };
@@ -92,4 +97,18 @@ test('43bs: a later folder scan puts a missing screen back into loading until it
   await route.rerender(<RootLayout />);
   expect(screen.getByText("This album isn't here.")).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Go to Library' })).toBeOnTheScreen();
+});
+
+test('43bj: the paywall only shows a Buy button for a ready price', async () => {
+  mockRoute.page = () => <ProScreen />;
+  const route = await render(<RootLayout />);
+  expect(screen.queryByRole('button', { name: /Get Pro/ })).toBeNull();
+  expect(screen.getByText(/Getting the price/)).toBeOnTheScreen();
+  Object.assign(mockPaywall, { price: '4.99', product: 'ready' });
+  await route.rerender(<RootLayout />);
+  expect(screen.getByRole('button', { name: 'Get Pro for 4.99' })).toBeOnTheScreen();
+  Object.assign(mockPaywall, { price: null, product: 'failed' });
+  await route.rerender(<RootLayout />);
+  expect(screen.queryByRole('button', { name: /Get Pro/ })).toBeNull();
+  expect(screen.getByText(/Couldn't get the price/)).toBeOnTheScreen();
 });
