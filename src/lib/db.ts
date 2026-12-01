@@ -72,3 +72,8 @@ export const putSmart = (s: Smart) => edit(d => { d.smart = upsert(d.smart, [s])
 export const delSmart = (id: string) => edit(d => { d.smart = d.smart.filter(s => s.id !== id); });
 export const putSetting = (key: string, value: unknown) => edit(d => { (d.settings as Record<string, unknown>)[key] = value; });
 export const replaceAll = (next: Data) => edit(d => { d.tracks = next.tracks; d.playlists = next.playlists; d.smart = next.smart; });
+export const mergeAll = (next: Pick<Data, 'tracks' | 'playlists' | 'smart'>) => edit(d => {
+  d.tracks = upsert(d.tracks, next.tracks);
+  d.playlists = upsert(d.playlists, next.playlists);
+  d.smart = upsert(d.smart, next.smart);
+});

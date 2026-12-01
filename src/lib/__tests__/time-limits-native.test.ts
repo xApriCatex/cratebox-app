@@ -197,6 +197,19 @@ test('a price fetch that never answers shows the price as unavailable after the 
   expect(p._state().product).toBe('failed');
 });
 
+test('43bj: returning to the foreground fetches a new price and removes the old one while it waits', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.startPro();
+  const pending = hold<unknown[]>();
+  mockIap.fetchProducts.mockReturnValueOnce(pending.promise);
+  backOnScreen();
+  expect(p._state()).toMatchObject({ price: null, product: 'loading' });
+  pending.release([{ id: SKU_, displayPrice: '6.99' }]);
+  await wait(10);
+  expect(p._state()).toMatchObject({ price: '6.99', product: 'ready' });
+});
+
 describe('Codex read 2026-11-28', () => {
   // (3) No remembered copy, and Apple's "owned" comes just after the limit: Pro is asked for again, never left off.
   test('a check that got no answer in time is asked again when the Pro screen opens', async () => {

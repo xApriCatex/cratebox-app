@@ -1,6 +1,9 @@
-import * as db from '../db.ts';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import { blank } from '../model';
 
+const db: typeof import('../db') = jest.requireActual('../db.ts');
 const entries = new Map<string, string>();
 const KEY = 'cratebox.v1';
 beforeEach(() => {
@@ -25,8 +28,15 @@ test('43bp: intact neighbours of a damaged row show, and writing preserves the o
   expect(db.loadAll().playlists).toEqual([good]);
   expect(() => db.putPlaylist({ ...good, name: 'New' })).toThrow();
   expect(entries.get(KEY)).toBe(raw);
-  expect(entries.get(db.RESCUE_KEY)).toBe(raw);
+  expect(entries.get('cratebox.v1.unreadable')).toBe(raw);
   entries.set(KEY, JSON.stringify({ ...blank(), playlists: [good] }));
   expect(db.loadAll().playlists).toEqual([good]);
   expect(db.loadProblem()).toBe(0);
+});
+
+test('43di: the library snapshot has one writer after initial loading', () => {
+  const source = readFileSync(join(__dirname, '../store.ts'), 'utf8');
+  const assignments = source.match(/^\s*data(?:\.\w+)*\s*=(?!=).+$/gm);
+  expect(assignments).toEqual(['  data = { ...data, ...next };']);
+  expect(source).toMatch(/function commit\(next: Partial<Data>\) \{\s*const previous = data;\s*data = /);
 });

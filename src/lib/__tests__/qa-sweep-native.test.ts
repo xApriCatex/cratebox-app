@@ -140,6 +140,14 @@ describe('C1: delete checks the file is still the one confirmed', () => {
     expect(await deleteSongFile(song, seen)).toBe('retry');
     expect(mockFs.has('Music/a.wav')).toBe(true);
   });
+  test('43bg: a failed fresh fingerprint asks for another check and keeps the file', async () => {
+    mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+    const seen = await fileVersion(song);
+    const { File } = jest.requireMock('expo-file-system');
+    jest.spyOn(File.prototype, 'digest').mockRejectedValueOnce(new Error('could not read file'));
+    expect(await deleteSongFile(song, seen)).toBe('retry');
+    expect(mockFs.has('Music/a.wav')).toBe(true);
+  });
   test('a different recording now at the path is not deleted', async () => {
     mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
     const seen = await fileVersion(song); // Delete offered
@@ -185,7 +193,7 @@ describe('C1: delete checks the file is still the one confirmed', () => {
     mockStore.tracks = [{ ...song, mtime: null }];
     mockFs.set('Music/a.wav', { size: 100, mtime: null });
     const t = mockStore.tracks[0];
-    expect(await deleteSongFile(t, await fileVersion(t))).toBe('changed');
+    expect(await deleteSongFile(t, await fileVersion(t))).toBe('retry');
     expect(mockFs.has('Music/a.wav')).toBe(true);
   });
 

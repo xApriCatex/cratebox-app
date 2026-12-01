@@ -174,3 +174,12 @@ export function replaceAll(next: Data) {
     next.smart.forEach(putSmart);
   });
 }
+
+/** A partial read can accept healthy updates without rewriting the unreadable rows. */
+export function mergeAll(next: Pick<Data, 'tracks' | 'playlists' | 'smart'>) {
+  tx(() => {
+    putTracks(next.tracks);
+    putPlaylists(next.playlists);
+    next.smart.forEach(putSmart);
+  });
+}

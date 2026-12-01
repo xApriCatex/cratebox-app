@@ -289,6 +289,49 @@ test('43dq: an old purchase-sheet answer is checked again after a newer revocati
   expect(mockIap.finishTransaction).not.toHaveBeenCalled();
 });
 
+test('41b: a real purchase event still unlocks when its recheck cannot reach the store', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.startPro();
+  await p.buy();
+  await p.refresh();
+  mockIap.getAvailablePurchases.mockRejectedValueOnce(new Error('offline'));
+  const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+  await onBought(owned[0]);
+  expect(p.isPro()).toBe(true);
+  expect(mockIap.finishTransaction).toHaveBeenCalledTimes(1);
+});
+
+test('43di: seeded orderings of three overlapping answers leave the newest definite answer in effect', async () => {
+  let seed = 0x431b;
+  for (let run = 0; run < 12; run++) {
+    const p = load();
+    await p.startPro();
+    const releases: ((v: unknown[]) => void)[] = [];
+    const failures: ((e: Error) => void)[] = [];
+    for (let i = 0; i < 3; i++) {
+      mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise((resolve, reject) => {
+        releases[i] = resolve; failures[i] = reject;
+      }));
+    }
+    const checks = [p.refresh(), p.refresh(), p.refresh()];
+    await Promise.resolve();
+    const order = [0, 1, 2];
+    for (let i = 2; i > 0; i--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const j = seed % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    for (const i of order) {
+      if (i === 2) failures[i](new Error('offline'));
+      else releases[i](i === 1 ? owned : []);
+      await checks[i];
+    }
+    expect(p.isPro()).toBe(true);
+    await p._saved();
+  }
+});
+
 describe('QA re-read 2026-11-24: the remembered purchase and late answers', () => {
   test('a slow "bought" write never lands after the refund that followed it', async () => {
     mockFileRefuse.on = true; // only the keychain takes writes

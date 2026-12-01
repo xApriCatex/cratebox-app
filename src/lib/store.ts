@@ -271,7 +271,7 @@ export function saveQueue(q: Queue | null, resetPosition: boolean) {
 /** Where in the song the player is, saved every few seconds. Playback can continue when the write is refused. */
 export function savePosition(seconds: number) {
   if (readFailed || !Number.isFinite(seconds) || seconds < 0) return;
-  if (data.settings.queue !== visible.settings.queue) return;
+  if (current(data.settings.queue ?? EMPTY) !== current(visible.settings.queue ?? EMPTY)) return;
   if (seconds === data.settings.position) return;
   try { store(() => db.putSetting('position', seconds)); } catch { return; }
   commit({ settings: { ...data.settings, position: seconds } });
@@ -279,9 +279,18 @@ export function savePosition(seconds: number) {
 
 /** Restoring a library backup: the songs' plays and ratings, playlists and smart playlists. */
 export function replaceLibrary(next: Pick<Data, 'tracks' | 'playlists' | 'smart'>) {
-  store(() => db.replaceAll({ ...data, ...next }));
+  store(() => {
+    if (damaged) {
+      const changed = <T extends { id: string }>(before: T[], after: T[]) => {
+        const byId = new Map(before.map(item => [item.id, item]));
+        return after.filter(item => byId.get(item.id) !== item);
+      };
+      db.mergeAll({ tracks: changed(data.tracks, next.tracks), playlists: changed(data.playlists, next.playlists),
+        smart: changed(data.smart, next.smart) });
+    } else {
+      db.replaceAll({ ...data, ...next });
+    }
+  });
   libraryVersion++;
-  damaged = 0;
-  setNotice({ problem: 0 }); // the damaged rows the notice was about are gone with the old library (43ch)
   commit(next);
 }

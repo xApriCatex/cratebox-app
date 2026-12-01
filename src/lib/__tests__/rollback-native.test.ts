@@ -9,7 +9,7 @@ jest.mock('../paths.native', () => ({ support: () => ({}), dirUri: () => '' }));
 jest.mock('../pro', () => ({ ...jest.requireActual('../pro-common'), isPro: () => true }));
 
 type Store = typeof import('../store');
-type Fake = { reset(): void; raw(file: string): { exec(sql: string): void; close(): void } };
+type Fake = { reset(): void; raw(file: string): { exec(sql: string): void; prepare(sql: string): { get(): unknown }; close(): void } };
 const fake = (): Fake => require('expo-sqlite').__fake;
 
 function launch(): Store {
@@ -42,6 +42,23 @@ it('43bt: songs hidden by discovery retain their playlist place and rating acros
   expect(kept).toMatchObject({ id: 'a', rating: 5, unavailable: true });
   restarted.applyScan([{ ...kept, unavailable: false }], []);
   expect(launch().getData().tracks.find(t => t.id === 'a')?.rating).toBe(5);
+});
+
+it('43bp: a backup restore preserves an unreadable row and still presents its healthy neighbours', () => {
+  const first = seeded();
+  block("INSERT INTO playlist VALUES ('bad', 'Damaged', '[', 1, 2)");
+  const s = launch();
+  const before = s.getSavedData();
+  expect(s.libraryDamaged()).toBe(1);
+  expect(before.playlists).toEqual(first.getData().playlists);
+  expect(() => s.applyScan([T('new')], [])).toThrow(/saved entries can't be read/);
+  s.replaceLibrary({ ...before, playlists: [...before.playlists, { id: 'new', name: 'New', items: ['a'], createdAt: 3, updatedAt: 3 }] });
+  const next = launch();
+  expect(next.libraryDamaged()).toBe(1);
+  expect(next.getData().playlists.map(p => p.name)).toEqual(['Road trip', 'New']);
+  const raw = fake().raw('cratebox.db');
+  expect(raw.prepare("SELECT items FROM playlist WHERE id = 'bad'").get()).toEqual({ items: '[' });
+  raw.close();
 });
 
 /** The library as stored: every song by id with its title and plays, every playlist by id with its songs. */

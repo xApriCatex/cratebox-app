@@ -40,7 +40,7 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
       </View>
       <Notices />
       {scan.busy ? <Muted accessibilityLiveRegion="polite">Reading your music… {scan.total ? `${scan.done} of ${scan.total}` : ''}</Muted> : null}
-      {scan.error ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
+      {scan.error && !scan.inboxStalled ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
       {tracks.length ? (
         <>
           <View style={st.shortcuts}>

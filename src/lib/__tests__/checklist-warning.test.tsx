@@ -56,3 +56,15 @@ test('43bm: the existing save warning follows a failed write to an empty or miss
   await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.queryByText(/couldn't save/i)).toBeNull();
 });
+
+test('43bs: a later folder scan puts a missing screen back into loading until it answers', async () => {
+  mockRoute.page = () => <Missing text="This album isn't here." />;
+  mockRoute.busy = true;
+  const route = await render(<RootLayout />);
+  expect(screen.queryByRole('button', { name: 'Go to Library' })).toBeNull();
+  expect(screen.queryByText("This album isn't here.")).toBeNull();
+  mockRoute.busy = false;
+  await route.rerender(<RootLayout />);
+  expect(screen.getByText("This album isn't here.")).toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Go to Library' })).toBeOnTheScreen();
+});

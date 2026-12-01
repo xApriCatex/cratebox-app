@@ -147,6 +147,7 @@ export function scan(fresh = false): Promise<ScanOutcome> {
     againFresh ||= fresh;
     return running;
   }
+  protectionVersion = -1;
   setProgress({ busy: true, done: 0, total: 0 });
   running = (async () => {
     let outcome: ScanOutcome;
@@ -192,9 +193,15 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
   const tracks = getSavedData().tracks;
   const old = new Map(tracks.map(t => [t.id, t]));
   const paths = new Map<string, Track>();
+  const archived = new Map<string, Track[]>();
   for (const t of tracks) {
     const key = t.file.normalize('NFC').toLowerCase();
     if (!paths.has(key) || !t.unavailable) paths.set(key, t);
+    if (t.unavailable) {
+      const atPath = archived.get(t.file) ?? [];
+      atPath.push(t);
+      archived.set(t.file, atPath);
+    }
   }
   const r = reconcile([...paths.values()], files.map(f => f.found));
   const sameIdentity = (before: Track | undefined, after: Track | undefined) => !!before && !!after &&
@@ -203,7 +210,7 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
   const stillCurrent = (id: string, now: Map<string, Track>) => sameIdentity(old.get(id), now.get(id));
   const returnRows = (rows: Track[], now: Map<string, Track>) => rows.map(row => {
     if (old.has(row.id) || row.tagsOk === false) return row;
-    const prior = tracks.find(t => t.unavailable && t.file === row.file && sameSong(t, row) && stillCurrent(t.id, now));
+    const prior = archived.get(row.file)?.find(t => sameSong(t, row) && stillCurrent(t.id, now));
     return prior ? { ...row, id: prior.id } : row;
   });
 
@@ -263,10 +270,11 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
         const now = latestRows();
         // Only if the old song is still the one at that path (a restore or delete may have moved on meanwhile).
         const still = replaced.filter(x => stillCurrent(x.oldId, now));
+        const replacedIds = new Set(still.map(x => x.oldId));
         const marked = returnRows(batch.filter(t => !old.has(t.id) || stillCurrent(t.id, now)), now);
         const replacements = returnRows(still.map(x => x.row), now);
         applyScan([...freshen(marked, [...now.values()], reread), ...freshen(replacements, [...now.values()].filter(t =>
-          !still.some(x => x.oldId === t.id)), reread)], [], still.map(x => x.oldId));
+          !replacedIds.has(t.id)), reread)], [], [...replacedIds]);
         batch = [];
         replaced = [];
         setProgress({ done: i + 1 });
@@ -395,8 +403,8 @@ export async function fileVersion(t: Track): Promise<FileVersion | null> {
  */
 export async function deleteSongFile(t: Track, seen: FileVersion | null): Promise<DeleteOutcome> {
   const blocked = () => savingBlocked() || folderVersion !== protectionVersion || running !== null || inboxMove !== null;
-  const currentCheck = () => !!seen && seen.folder === folderVersion && seen.library === savedLibraryVersion();
-  if (blocked()) return 'retry';
+  if (blocked() || !seen) return 'retry';
+  const currentCheck = () => seen.folder === folderVersion && seen.library === savedLibraryVersion();
   if (!currentCheck()) return 'changed';
   const rowSame = () => {
     const now = getData().tracks.find(x => x.id === t.id);
@@ -405,10 +413,10 @@ export async function deleteSongFile(t: Track, seen: FileVersion | null): Promis
   if (!rowSame()) return 'changed';
   const f = new File(music(), ...t.file.split('/'));
   if (!f.exists) return 'changed';
-  if (!seen || seen.size !== t.size || (t.mtime != null && seen.mtime !== t.mtime)) return 'changed';
+  if (seen.size !== t.size || (t.mtime != null && seen.mtime !== t.mtime)) return 'changed';
   const v = await fileVersion(t);
-  if (blocked()) return 'retry';
-  if (!v || v.size !== seen.size || v.mtime !== seen.mtime || v.digest !== seen.digest) return 'changed';
+  if (blocked() || !v) return 'retry';
+  if (v.size !== seen.size || v.mtime !== seen.mtime || v.digest !== seen.digest) return 'changed';
   // Rule 43ff: asked again after the wait for the fingerprint, right before the delete (a scan or a restore may have
   // rewritten the song's row meanwhile).
   if (!currentCheck() || !rowSame()) return 'changed';

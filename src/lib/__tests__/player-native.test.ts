@@ -129,6 +129,14 @@ test('43dm: Clear Up Next cannot clear a song that was added since the tap targe
   expect(mockStore.data.settings.queue!.order).toEqual(['a']);
 });
 
+test('43dm: the queue menu cannot remove a newer song that took the old row’s place', () => {
+  const shown = mockStore.data.settings.queue!;
+  P.playNext('a');
+  const withNewSong = mockStore.data.settings.queue;
+  expect(P.removeAt(1, shown)).toBe(false);
+  expect(mockStore.data.settings.queue).toBe(withNewSong);
+});
+
 test('Next after a short listen is a skip, but only once the move has really happened', () => {
   mockPl.playing = true;
   for (let t = 0; t <= 6; t += 0.5) { mockPl.currentTime = t; tick({ currentTime: t, playing: true, duration: 300 }); jest.advanceTimersByTime(500); }
