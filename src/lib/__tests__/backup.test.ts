@@ -37,6 +37,24 @@ describe('library backup', () => {
     expect(go([here, { ...here, id: 'here2', file: 'y.wav' }, gone]).map(t => t.rating)).toEqual([0, 0, 0]);
   });
 
+  test('43bt: two copies in the folder after a missing one still cannot be told apart', () => {
+    const saved = T({ file: 'one.wav', title: 'Song', rating: 5 });
+    const text = makeBackup({ tracks: [saved], playlists: [], smart: [] }, NOW);
+    const gone = { ...saved, id: 'gone', file: 'older.wav', rating: 0, unavailable: true };
+    const here = { ...saved, id: 'here', file: 'moved.wav', rating: 0 };
+    const tracks = [gone, here, { ...here, id: 'here2', file: 'y.wav' }];
+    expect(restoreBackup(text, { tracks, playlists: [], smart: [] }, ids, NOW).next.tracks.map(t => t.rating)).toEqual([0, 0, 0]);
+  });
+
+  test('43bt: at the backed-up path, the song in the folder gets its history, not a missing one saved there too', () => {
+    const saved = T({ file: 'one.wav', title: 'Song', rating: 5 });
+    const text = makeBackup({ tracks: [saved], playlists: [], smart: [] }, NOW);
+    const here = { ...saved, id: 'here', rating: 0 };
+    const gone = { ...saved, id: 'gone', rating: 0, unavailable: true };
+    const next = restoreBackup(text, { tracks: [here, gone], playlists: [], smart: [] }, ids, NOW).next.tracks;
+    expect(next.find(t => t.id === 'here')!.rating).toBe(5);
+  });
+
   test('a different recording at the backed-up path inherits no history or playlist membership', () => {
     const old = T({ file: 'one.wav', title: 'Old', duration: 180, plays: 9, rating: 5 });
     const text = makeBackup({ tracks: [old], playlists: [PL('p', 'Mix', [old.id])], smart: [] }, NOW);

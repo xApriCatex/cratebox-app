@@ -298,6 +298,7 @@ test('43dq: an old purchase-sheet answer is checked again after a newer revocati
   const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
   await onBought(owned[0]);
   expect(p.isPro()).toBe(false);
+  expect(p._state().busy).toBe(false);
   expect(mockIap.finishTransaction).not.toHaveBeenCalled();
 });
 
@@ -468,4 +469,65 @@ test('43ch: once the App Store has answered, a later check with no signal does n
   mockIap.getAvailablePurchases.mockRejectedValueOnce(new Error('offline'));
   await p.refresh();
   expect(p._state().error).toBeNull();
+});
+
+test('43dq: a purchase recheck overtaken by a newer "owned" answer never turns Pro off', async () => {
+  mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
+  const p = load();
+  await p.startPro();
+  await p.buy();
+  await p.refresh();
+  let answer!: (v: unknown[]) => void;
+  let held = false;
+  mockIap.getAvailablePurchases.mockImplementation(() => {
+    if (held) return Promise.resolve(owned);
+    held = true;
+    return new Promise(r => { answer = r; });
+  });
+  const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
+  const bought = onBought(owned[0]);
+  await p.refresh();
+  expect(p.isPro()).toBe(true);
+  answer([]);
+  await bought;
+  expect(p.isPro()).toBe(true);
+  expect(p._state().busy).toBe(false);
+});
+
+test('C4: a Restore that could not sync and lists nothing leaves a remembered purchase alone', async () => {
+  mockKeychain.value = '1@5';
+  mockIap.getAvailablePurchases.mockRejectedValueOnce(new Error('offline'));
+  const p = load();
+  await p.startPro();
+  expect(p.isPro()).toBe(true);
+  mockIap.restorePurchases.mockRejectedValueOnce(new Error('sign-in cancelled'));
+  expect(await p.restore()).toBe('failed');
+  expect(p.isPro()).toBe(true);
+});
+
+test('43bu: a refund saved while the clock is behind an older copy still wins on the next offline launch', async () => {
+  mockFiles.set('support/.pro.saved.99999999999999', '1@99999999999999');
+  const p = load();
+  await p.startPro(); // the App Store says: not owned
+  await p._saved();
+  mockIap.initConnection.mockImplementation(async () => false);
+  const offline = load();
+  await offline.startPro();
+  expect(offline.isPro()).toBe(false);
+});
+
+test('43bu: a refund saved after the clock moved back still wins over the purchase saved before', async () => {
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  await p._saved();
+  const now = Date.now();
+  jest.spyOn(Date, 'now').mockReturnValue(now - 3_600_000);
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  await p.refresh();
+  await p._saved();
+  mockIap.initConnection.mockImplementation(async () => false);
+  const offline = load();
+  await offline.startPro();
+  expect(offline.isPro()).toBe(false);
 });

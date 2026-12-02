@@ -1,5 +1,6 @@
 // QA sweep 2026-11-24: saving the library backup (H2, M2, L1), with the real share code and a pretend file system.
-import { backupName, saveBackupFile } from '../backup-file';
+import { backupName, planRestore, saveBackupFile } from '../backup-file';
+import { makeBackup } from '../backup';
 import type { Track } from '../library';
 
 const mockShared: string[] = [];
@@ -89,4 +90,13 @@ test('L1 re-read: in summer (UK clocks an hour ahead of UTC) a save just after m
   } finally {
     if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
   }
+});
+
+test('43bt: a restore keeps the songs that are missing from the folder just now', () => {
+  const gone = { id: 'gone', file: 'g.mp3', size: 1, title: 'Gone', artist: null, albumArtist: null, album: null, trackNo: null, discNo: null,
+    year: null, genre: null, duration: 100, art: null, playable: true, addedAt: 1, plays: 4, lastPlayed: null, rating: 3, unavailable: true } as Track;
+  mockSavedTracks.splice(0, mockSavedTracks.length, gone);
+  const text = makeBackup({ tracks: [], playlists: [], smart: [] });
+  expect(planRestore(text).next.tracks).toEqual([gone]);
+  mockSavedTracks.length = 0;
 });

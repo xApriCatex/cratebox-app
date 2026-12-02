@@ -7,13 +7,12 @@ import { attempt } from '@/components/attempt';
 import { confirm, notify } from '@/components/confirm';
 import { runImport } from '@/components/music';
 import { Body, Chip, Chips, Group, H2, Muted, Row, Screen } from '@/components/ui';
-import { restoreBackup } from '@/lib/backup';
-import { saveBackupFile } from '@/lib/backup-file';
+import { planRestore, saveBackupFile } from '@/lib/backup-file';
 import { scan, useScanProgress } from '@/lib/importer';
 import { usePro } from '@/lib/pro';
 import { NEEDS_PRO } from '@/lib/pro-common';
 import { pickText } from '@/lib/share';
-import { getData, getSavedData, needsPaid, replaceLibrary, setFlash, setSetting, useData } from '@/lib/store';
+import { getData, needsPaid, replaceLibrary, setFlash, setSetting, useData } from '@/lib/store';
 import { shownTheme, THEME_NAMES } from '@/theme';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -46,7 +45,7 @@ export default function Settings() {
     try {
       const text = await pickText();
       if (text === null) return;
-      const r = restoreBackup(text, getSavedData());
+      const r = planRestore(text);
       if (!attempt(() => replaceLibrary(r.next), "Couldn't restore")) return;
       const parts = [
         `${plural(r.found, 'song', 'songs')} got back ${r.found === 1 ? 'its' : 'their'} plays and ratings.`,

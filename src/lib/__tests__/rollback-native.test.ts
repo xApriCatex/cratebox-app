@@ -171,3 +171,65 @@ it('43bp: one damaged setting stops no scan, no delete and no retry, and its not
   s.applyScan([T('new')], ['b']);
   expect(launch().getData().tracks.map(t => t.id).sort()).toEqual(['a', 'c', 'new']);
 });
+
+it('43bp: an unreadable library refuses every save, and the first save after it comes back is refused once', () => {
+  seeded();
+  block('ALTER TABLE track RENAME TO track_away');
+  const s = launch();
+  expect(s.libraryUnreadable()).toBe(true);
+  expect(s.savingBlocked()).toBe(true);
+  expect(() => s.createPlaylist('Lost')).toThrow(/couldn't open your library/);
+  block('ALTER TABLE track_away RENAME TO track');
+  expect(() => s.createPlaylist('Lost')).toThrow(/Your library is back/);
+  s.createPlaylist('Kept');
+  expect(launch().getData().playlists.map(p => p.name)).toEqual(['Road trip', 'Kept']);
+});
+
+it('43dv: a save the disk refused blocks deletes until a save works', () => {
+  const s = seeded();
+  refuse('BEFORE UPDATE ON track');
+  expect(() => s.setRating('a', 4)).toThrow(/Couldn't save/);
+  expect(s.savingBlocked()).toBe(true);
+  unblock();
+  s.setRating('a', 4);
+  expect(s.savingBlocked()).toBe(false);
+});
+
+it('43ff: a restore counts as a new library version, so a delete asked before it is asked again', () => {
+  const s = seeded();
+  const v = s.savedLibraryVersion();
+  s.replaceLibrary(s.getSavedData());
+  expect(s.savedLibraryVersion()).toBeGreaterThan(v);
+});
+
+it('43bt: a hidden song stays in the saved library and queue, and only leaves what is shown', () => {
+  const s = seeded();
+  const { playList, EMPTY } = require('../queue');
+  s.setSetting('queue', playList(EMPTY, ['a', 'b'], 0));
+  s.applyScan([], [], ['a']);
+  expect(s.getSavedData().tracks.find(t => t.id === 'a')).toMatchObject({ unavailable: true, plays: 3 });
+  expect(s.getData().tracks.map(t => t.id)).toEqual(['b', 'c']);
+  expect(s.getSavedData().settings.queue?.order).toEqual(['a', 'b']);
+  expect(s.getData().settings.queue?.order).toEqual(['b']);
+});
+
+it('43bt: a hidden song brought back, deleted or restored is saved once, never twice', () => {
+  const s = seeded();
+  s.applyScan([], [], ['a']);
+  s.applyScan([{ ...s.getSavedData().tracks.find(t => t.id === 'a')!, unavailable: false }], []);
+  expect(launch().getSavedData().tracks.filter(t => t.id === 'a')).toEqual([expect.objectContaining({ plays: 3 })]);
+  s.applyScan([], [], ['a']);
+  s.replaceLibrary({ ...s.getSavedData(), tracks: s.getSavedData().tracks.map(t => ({ ...t, unavailable: false })) });
+  expect(launch().getSavedData().tracks.filter(t => t.id === 'a')).toHaveLength(1);
+  s.applyScan([], [], ['a']);
+  s.applyScan([], ['a']);
+  expect(launch().getSavedData().tracks.map(t => t.id)).toEqual(['b', 'c']);
+});
+
+it('43bp: one unreadable missing-song entry is counted as damaged, not as a library that cannot be opened', () => {
+  seeded();
+  block("INSERT INTO unavailable_track VALUES ('z', '{')");
+  const s = launch();
+  expect(s.libraryUnreadable()).toBe(false);
+  expect(s.libraryDamaged()).toBe(1);
+});

@@ -57,11 +57,11 @@ jest.mock('../paths.native', () => {
 });
 const mockTags = jest.fn<Promise<Tags>, [string]>();
 jest.mock('../tags', () => ({ readTags: (_h: unknown, name: string) => mockTags(name) }));
-const mockStore = { tracks: [] as Track[], playlists: [] as string[], failWrites: false };
+const mockStore = { tracks: [] as Track[], playlists: [] as string[], failWrites: false, version: 0 };
 jest.mock('../store', () => ({
-  getData: () => mockStore,
+  getData: () => ({ ...mockStore, tracks: mockStore.tracks.filter(t => !t.unavailable) }),
   getSavedData: () => mockStore,
-  savedLibraryVersion: () => 0,
+  savedLibraryVersion: () => mockStore.version,
   libraryUnreadable: () => false,
   savingBlocked: () => mockStore.failWrites,
   applyScan: (put: Track[], gone: string[], hide: string[] = []) => {
@@ -92,6 +92,7 @@ beforeEach(() => {
   mockStore.tracks = [{ ...song }];
   mockStore.playlists = ['old'];
   mockStore.failWrites = false;
+  mockStore.version = 0;
   mockTags.mockReset();
   mockTags.mockResolvedValue(good);
 });
@@ -403,4 +404,56 @@ test('43dv: a file deleted while the library cannot save is reported as gone, ne
   jest.spyOn(File.prototype, 'delete').mockImplementation(function (this: unknown) { real.call(this); mockStore.failWrites = true; });
   expect(await deleteSongFile(mockStore.tracks[0], seen)).toBe('failed');
   expect(mockFs.has('Music/a.wav')).toBe(false);
+});
+
+test('43br: a scan that did not finish keeps deletes on Try again until one does', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  expect(await scan()).toBe('ok');
+  const seen = await fileVersion(mockStore.tracks[0]);
+  mockFs.set('Music/b.wav', { size: 20, mtime: 1 });
+  mockStore.failWrites = true;
+  expect(await scan()).toBe('failed');
+  mockStore.failWrites = false;
+  expect(await deleteSongFile(mockStore.tracks[0], seen)).toBe('retry');
+  expect(mockFs.has('Music/a.wav')).toBe(true);
+});
+
+test('43ff: a restore while the fingerprint is being taken stops the delete', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  expect(await scan()).toBe('ok');
+  const t = mockStore.tracks[0];
+  const seen = await fileVersion(t);
+  const { File } = jest.requireMock('expo-file-system');
+  const real = File.prototype.digest;
+  jest.spyOn(File.prototype, 'digest').mockImplementation(async function (this: unknown) { mockStore.version++; return real.call(this); });
+  expect(await deleteSongFile(t, seen)).toBe('changed');
+  expect(mockFs.has('Music/a.wav')).toBe(true);
+});
+
+test('43bt: a missing song whose file is back returns with its history, as one song', async () => {
+  mockStore.tracks = [{ ...song, unavailable: true }];
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  expect(await scan()).toBe('ok');
+  expect(mockStore.tracks).toEqual([expect.objectContaining({ id: 'old', plays: 9, rating: 5 })]);
+  expect(mockStore.tracks[0].unavailable).toBeFalsy();
+});
+
+test('43bt: another recording with the same size and date at a missing song\'s path does not take its history', async () => {
+  mockStore.tracks = [{ ...song, unavailable: true }];
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockTags.mockResolvedValue({ ...good, title: 'Replacement', artist: 'Someone else', duration: 300 });
+  expect(await scan()).toBe('ok');
+  const shown = mockStore.tracks.filter(t => !t.unavailable);
+  expect(shown).toEqual([expect.objectContaining({ title: 'Replacement', plays: 0, rating: 0 })]);
+  expect(shown[0].id).not.toBe('old');
+  expect(mockStore.tracks.find(t => t.id === 'old')).toMatchObject({ unavailable: true, rating: 5 });
+});
+
+test('43bt: a song in the folder is matched before a missing one saved at the same path', async () => {
+  mockStore.tracks = [{ ...song, id: 'here', size: 300, mtime: 2, plays: 0, rating: 0 }, { ...song, unavailable: true }];
+  mockFs.set('Music/a.wav', { size: 300, mtime: 2 });
+  mockTags.mockResolvedValue({ ...good, title: 'Replacement', artist: 'Someone else', duration: 300 });
+  expect(await scan()).toBe('ok');
+  expect(mockStore.tracks.map(t => [t.id, !!t.unavailable]).sort()).toEqual([['here', false], ['old', true]]);
 });
