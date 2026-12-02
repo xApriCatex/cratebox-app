@@ -4,6 +4,7 @@ const mockFiles = new Map<string, string>();
 const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false, hold: null as null | Promise<void> };
 const mockFileRefuse = { on: false };
 const mockMoveRefuse = { on: false };
+const mockTextHang = new Set<string>();
 const mockIap = {
   ErrorCode: { DeferredPayment: 'deferred', Pending: 'pending', UserCancelled: 'cancelled' },
   initConnection: jest.fn(async () => true),
@@ -35,7 +36,7 @@ jest.mock('expo-file-system', () => {
     create() { mockFiles.set(this.path, ''); }
     delete() { mockFiles.delete(this.path); }
     async write(s: string) { if (mockFileRefuse.on) throw new Error('disk refused'); mockFiles.set(this.path, s); }
-    async text() { return mockFiles.get(this.path) ?? ''; }
+    async text() { if (mockTextHang.has(this.path)) return new Promise<string>(() => {}); return mockFiles.get(this.path) ?? ''; }
     async move(to: File, options?: { overwrite?: boolean }) {
       if (options?.overwrite) mockFiles.delete(to.path);
       if (mockMoveRefuse.on) throw new Error('move refused');
@@ -73,6 +74,7 @@ beforeEach(() => {
   mockKeychain.hold = null;
   mockFileRefuse.on = false;
   mockMoveRefuse.on = false;
+  mockTextHang.clear();
   for (const f of Object.values(mockIap)) if (typeof f === 'function') (f as jest.Mock).mockClear();
   mockIap.initConnection.mockImplementation(async () => true);
   mockIap.getAvailablePurchases.mockImplementation(async () => []);
@@ -531,3 +533,12 @@ test('43bu: a refund saved after the clock moved back still wins over the purcha
   await offline.startPro();
   expect(offline.isPro()).toBe(false);
 });
+
+test('43fc: a saved copy that never answers cannot hold the launch check', async () => {
+  mockFiles.set('support/.pro.saved.5', '1@5');
+  mockTextHang.add('support/.pro.saved.5');
+  mockIap.initConnection.mockImplementation(async () => false);
+  const p = load();
+  await p.startPro();
+  expect(p._state().status).not.toBe('checking');
+}, 20_000);

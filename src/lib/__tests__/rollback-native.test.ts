@@ -233,3 +233,15 @@ it('43bp: one unreadable missing-song entry is counted as damaged, not as a libr
   expect(s.libraryUnreadable()).toBe(false);
   expect(s.libraryDamaged()).toBe(1);
 });
+
+it('43dv: Try again after a refused save checks the disk really takes a write, and leaves no trace of the check', () => {
+  const s = seeded();
+  refuse('BEFORE INSERT ON setting');
+  expect(() => s.setSetting('samplesSeen', true)).toThrow(/Couldn't save/);
+  expect(s.retrySaving()).toBe(false);
+  unblock();
+  expect(s.retrySaving()).toBe(true);
+  const raw = fake().raw('cratebox.db');
+  expect(raw.prepare("SELECT COUNT(*) AS n FROM setting WHERE key = 'storage_probe'").get()).toEqual({ n: 0 });
+  raw.close();
+});

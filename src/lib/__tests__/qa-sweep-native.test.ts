@@ -450,10 +450,12 @@ test('43bt: another recording with the same size and date at a missing song\'s p
   expect(mockStore.tracks.find(t => t.id === 'old')).toMatchObject({ unavailable: true, rating: 5 });
 });
 
-test('43bt: a song in the folder is matched before a missing one saved at the same path', async () => {
-  mockStore.tracks = [{ ...song, id: 'here', size: 300, mtime: 2, plays: 0, rating: 0 }, { ...song, unavailable: true }];
-  mockFs.set('Music/a.wav', { size: 300, mtime: 2 });
-  mockTags.mockResolvedValue({ ...good, title: 'Replacement', artist: 'Someone else', duration: 300 });
+test('43bt: the song saved as in the folder is matched first, so the old recording copied back is one song again', async () => {
+  // The order the store keeps after a replacement: the shown song first, the hidden one after it.
+  const here = { ...song, id: 'here', size: 300, mtime: 2, title: 'Replacement', artist: 'Someone else', duration: 300, plays: 0, rating: 0 };
+  mockStore.tracks = [here, { ...song, unavailable: true }];
+  mockFs.set('Music/a.wav', { size: 100, mtime: 3 });
   expect(await scan()).toBe('ok');
-  expect(mockStore.tracks.map(t => [t.id, !!t.unavailable]).sort()).toEqual([['here', false], ['old', true]]);
+  expect(mockStore.tracks.filter(t => !t.unavailable)).toEqual([expect.objectContaining({ id: 'old', rating: 5 })]);
+  expect(mockStore.tracks.find(t => t.id === 'here')).toMatchObject({ unavailable: true });
 });
