@@ -219,12 +219,23 @@ test('43bq: a purchase found by a lookup is not finished if neither copy can be 
   expect(mockIap.finishTransaction).not.toHaveBeenCalled();
 });
 
-test('43bu: a confirmed refund overwrites a bought copy that could not be read on launch', async () => {
+// 43bu as amended by 43gm (Codex 1.0.1 read): a "0" written while the keychain could not be read would outrank a buyer's
+// "1" there at every later offline launch. Free is shown; the refund reaches both copies once the keychain reads.
+test('43bu/43gm: a confirmed refund is not written over a copy that could not be read, and is once it reads', async () => {
   mockKeychain.value = '1';
   mockKeychain.refuseReads = true;
   const p = load();
   await p.startPro();
   await p._saved();
+  expect(p.isPro()).toBe(false);
+  expect(mockKeychain.value).toBe('1');
+  expect([...mockFiles.values()]).toEqual([]);
+  expect(p._state().saveWarning).toBe(false);
+  mockKeychain.refuseReads = false;
+  const next = load();
+  await next.startPro();
+  await next._saved();
+  await settle();
   expect(mockKeychain.value).toMatch(/^0@/);
   expect([...mockFiles.values()]).toEqual([expect.stringMatching(/^0@/)]);
 });
@@ -454,7 +465,8 @@ test('43be: someone who never bought is not warned about Pro when the keychain r
   expect(p._state().saveWarning).toBe(false);
 });
 
-test.each([['1@5', false], [null, true]] as const)('43be: a "not bought" that could not be saved over %s is warned about', async (value, unreadable) => {
+// The unreadable case of this test moved to 43bu/43gm above: there "not bought" is held back on purpose, so nothing is unsaved.
+test.each([['1@5', false]] as const)('43be: a "not bought" that could not be saved over %s is warned about', async (value, unreadable) => {
   mockKeychain.value = value;
   mockKeychain.refuseReads = unreadable;
   mockKeychain.refuseWrites = true;

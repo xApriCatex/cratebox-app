@@ -139,6 +139,10 @@ async function sweepOldCopies(key: string, raw: string, at: number) {
   } catch (e) { console.warn('Pro old copy', e); }
 }
 
+/** Whether the last recall() could not read one of the copies (it may hold a newer "1"): APP-CHECKLIST 43gm. */
+let missed = false;
+export const recallMissedACopy = () => missed;
+
 /** Chooses the newest readable answer. An empty or malformed copy is an unsuccessful read. */
 export async function recall(key: string): Promise<string | null | undefined> {
   let files: File[];
@@ -146,6 +150,7 @@ export async function recall(key: string): Promise<string | null | undefined> {
   try { files = copies(key); } catch { files = []; unreadable = true; }
   const [raw, ...disk] = await Promise.all([readSecret(key), ...files.map(readCopy)]);
   const keychain = unstamp(raw);
+  missed = unreadable || (raw !== null && !keychain) || disk.some(v => v === null);
   const latest = disk.reduce(newer, keychain);
   if (latest) {
     lastAt = Math.max(lastAt, latest.at);

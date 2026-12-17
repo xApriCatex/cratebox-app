@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { CHECK_FAILED, NO_STORE, type ProState, type RestoreResult, SKU, STORE_MISSING, WAITING } from './pro-common';
-import { recall, remember } from './secret';
+import { recall, recallMissedACopy, remember } from './secret';
 
 export { FREE_FOREVER, NEEDS_PRO, PRO_FEATURES, type ProState, type RestoreResult, SKU } from './pro-common';
 
@@ -87,14 +87,21 @@ export const retryProSave = () => latest ? save(latest) : Promise.resolve();
 
 type Purchase = IAP.Purchase;
 function applyAnswer(id: number, purchases: readonly Purchase[]) {
+  // Codex 1.0.1 read (APP-CHECKLIST 43gm, 41b): a "not bought" from an older question never counts while a newer one is
+  // still asking (as in 1.0): if that one then gets no answer, the remembered purchase stands and is asked about again.
+  // A newer question that already ended with no answer does not hold it back.
+  if (!purchases.length && [...asking].some(q => q > id)) return Promise.resolve();
   answered = id;
   unsure = false;
   const value = purchases.length ? '1' : '0';
+  // 43gm: "not bought" is shown but never saved while a saved copy could not be read at launch: it may hold the purchase,
+  // and a stamped "0" would outrank it at every later offline launch. It is saved at the first check after it reads.
+  const holdBack = value === '0' && unreadAtLaunch;
   const answer: SavedAnswer = latest?.value === value ? latest : { value, durable: false, complete: false };
-  latest = answer;
+  if (!holdBack) latest = answer;
   hadCopy ||= value === '1';
   keychainFailed = false; // the App Store has answered: what the keychain held no longer decides anything
-  const saved = save(answer);
+  const saved = holdBack ? Promise.resolve() : save(answer);
   if (purchases.length) set({ status: 'owned', busy: false, error: null });
   else if (state.status !== 'free' || state.error === CHECK_FAILED)
     set({ status: 'free', error: state.error === CHECK_FAILED || state.error === WAITING ? null : state.error });
@@ -150,12 +157,19 @@ async function owns(): Promise<Purchase[] | null> {
 
 let question = 0;
 let answered = 0;
+const asking = new Set<number>(); // questions still waiting on the App Store
+async function ownsFor(id: number): Promise<Purchase[] | null> {
+  asking.add(id);
+  try { return await owns(); } finally { asking.delete(id); }
+}
 let purchaseOpenedAt: number | undefined;
 // Rule 40b: the keychain could not be read at launch, so "nothing remembered" is not known to be true.
 let keychainFailed = false;
 // Rule 42a: the store module loaded but its native half refused the first call (the listeners). That is a build without
 // the App Store part, so it never unlocks, not even from a remembered purchase. A store that is merely offline is not this.
 let nativeBroken = false;
+// A saved copy of the purchase could not be read at launch (43gm).
+let unreadAtLaunch = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 // The last check got no answer from the App Store (no signal, an error, or none in time, 43fc): nothing is known
 // either way, so the Pro screen asks again when it opens, and a minute later it is asked again anyway (rule 40z).
@@ -172,8 +186,12 @@ export function checkIfUnsure(): Promise<void> {
 export async function refresh() {
   const id = ++question;
   if (latest && !latest.complete) void save(latest);
-  const connected = await connect();
-  const purchases = connected ? await owns() : null;
+  asking.add(id);
+  let purchases: Purchase[] | null;
+  try {
+    const connected = await connect();
+    purchases = connected ? await owns() : null;
+  } finally { asking.delete(id); }
   if (id < answered) return;
   if (purchases !== null) {
     void applyAnswer(id, purchases);
@@ -210,7 +228,7 @@ function listen(kit: typeof IAP): boolean {
       purchaseOpenedAt = undefined;
       const id = ++question;
       if (openedAt !== undefined && openedAt < answered && state.status === 'free') {
-        const checked = await owns();
+        const checked = await ownsFor(id);
         if (id < answered) { set({ busy: false }); return; }
         if (checked !== null) {
           set({ busy: false });
@@ -270,6 +288,7 @@ export async function startPro() {
   const seen = answered;
   // The remembered answer only fills the gap before the first check; anything newer wins.
   const cached = await recall(CACHE_KEY);
+  unreadAtLaunch = recallMissedACopy();
   keychainFailed = cached === undefined;
   hadCopy ||= cached === undefined || cached === '1';
   // Rule 42a: a copy of the app built without the App Store part never unlocks, not even from a remembered purchase.
@@ -391,11 +410,11 @@ async function doRestore(dropped: () => boolean, wasPro: boolean): Promise<Resto
       synced = false;
     }
     if (dropped()) return 'failed';
-    let purchases = await owns();
+    let purchases = await ownsFor(id);
     // A definite answer or purchase overtook this prompt. Recheck before applying its result.
     if (!dropped() && id < answered) {
       id = ++question;
-      purchases = await owns();
+      purchases = await ownsFor(id);
     }
     if (dropped() || id < answered) return found(wasPro);
     if (purchases === null) {

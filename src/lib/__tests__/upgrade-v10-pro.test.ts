@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- each version's purchase code is loaded fresh after its fakes */
 const SKU_ = 'cratebox.pro';
 const mockFiles = new Map<string, string>();
-const mockKeychain = { value: null as string | null, refuseWrites: false };
+const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false };
 const mockIap = {
   ErrorCode: { DeferredPayment: 'deferred', Pending: 'pending', UserCancelled: 'cancelled' },
   initConnection: jest.fn(async (): Promise<boolean> => true),
@@ -20,7 +20,7 @@ const mockIap = {
 jest.mock('expo-iap', () => mockIap);
 jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
 jest.mock('expo-secure-store', () => ({
-  getItemAsync: async () => mockKeychain.value,
+  getItemAsync: async () => { if (mockKeychain.refuseReads) throw new Error('keychain locked'); return mockKeychain.value; },
   setItemAsync: async (_k: string, v: string) => {
     if (mockKeychain.refuseWrites) throw new Error('keychain refused');
     mockKeychain.value = v;
@@ -80,6 +80,7 @@ beforeEach(() => {
   mockFiles.clear();
   mockKeychain.value = null;
   mockKeychain.refuseWrites = false;
+  mockKeychain.refuseReads = false;
   for (const f of Object.values(mockIap)) if (typeof f === 'function') (f as jest.Mock).mockClear();
   mockIap.initConnection.mockImplementation(async () => true);
   mockIap.getAvailablePurchases.mockImplementation(async () => []);
@@ -172,4 +173,56 @@ describe('Pro bought on 1.0 is still on after the update to 1.0.1', () => {
     await pro.startPro();
     expect(pro.isPro()).toBe(false);
   });
+});
+
+// Codex 1.0.1 read, finding 1 (APP-CHECKLIST 43gm): the keychain holding 1.0's purchase can't be read at the first launch
+// after the update (the file copy is gone too) and the App Store says "not owned": no "0" may be written over it.
+test('a locked keychain plus a "not owned" answer never overwrites the 1.0 purchase', async () => {
+  await boughtOn10();
+  mockFiles.clear();
+  const paid = mockKeychain.value;
+  mockKeychain.refuseReads = true;
+  mockIap.getAvailablePurchases.mockImplementation(async () => []); // one empty answer from the App Store
+  const pro = load(NEW);
+  await pro.startPro();
+  await pro._saved();
+  await settle();
+  expect(pro.isPro()).toBe(false);
+  expect(mockKeychain.value).toBe(paid);
+  expect([...mockFiles.values()].filter(v => v.startsWith('0'))).toEqual([]);
+  mockKeychain.refuseReads = false;
+  offline();
+  const again = load(NEW);
+  await again.startPro();
+  expect(again.isPro()).toBe(true);
+});
+
+// Finding 2 (41b): two checks overlap; the older gets "not owned" while the newer is still asking, then the newer gets
+// no answer. 1.0 ignored the older answer, and so must 1.0.1: Pro stays on, also after an offline restart.
+test('an older "not owned" while a newer check is still asking never switches Pro off', async () => {
+  await boughtOn10();
+  const answers: ((v: unknown[] | Error) => void)[] = [];
+  mockIap.getAvailablePurchases.mockImplementation(() => new Promise((ok, no) => {
+    answers.push(v => (v instanceof Error ? no(v) : ok(v)));
+  }));
+  const pro = load(NEW);
+  const started = pro.startPro();
+  await settle();
+  expect(pro.isPro()).toBe(true);
+  const newer = pro.refresh();
+  await settle();
+  expect(answers).toHaveLength(2);
+  answers[0]([]); // the older check: "not owned"
+  await settle();
+  expect(pro.isPro()).toBe(true);
+  answers[1](new Error('no signal')); // the newer one gets no answer
+  await newer;
+  mockIap.getAvailablePurchases.mockImplementation(async () => []);
+  offline();
+  await started;
+  await pro._saved();
+  expect(pro.isPro()).toBe(true);
+  const again = load(NEW);
+  await again.startPro();
+  expect(again.isPro()).toBe(true);
 });

@@ -15,3 +15,5 @@ export async function writeSecret(key: string, value: string): Promise<boolean> 
 export const remember = async (key: string, value: string): Promise<'both' | 'one' | 'none'> =>
   ((await writeSecret(key, value)) ? 'both' : 'none');
 export const recall = readSecret;
+/** The browser preview keeps one copy, read whole or not at all (43gm is about the phone's two copies). */
+export const recallMissedACopy = () => false;
