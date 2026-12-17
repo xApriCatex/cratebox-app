@@ -1,4 +1,4 @@
-// Update proof for 1.0.1 (APP-CHECKLIST 43ez, 43gl): someone who bought Pro on the live 1.0 (build 3) still has Pro after
+// Update proof for 1.0.1 (APP-CHECKLIST 43ez, 43gp): someone who bought Pro on the live 1.0 (build 3) still has Pro after
 // the App Store updates them to this version. The 1.0 purchase code is copied word for word from the live build's commit
 // (d9924a7a) into fixtures/v1.0; it runs first on a pretend keychain and file store, then this version's code opens what
 // it left. The simulator cannot buy, so this is the purchase half of the upgrade run.

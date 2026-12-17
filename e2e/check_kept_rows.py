@@ -1,4 +1,4 @@
-"""Upgrade run (APP-CHECKLIST 43ez, 43gl): every row the old version saved is still in the new version's database.
+"""Upgrade run (APP-CHECKLIST 43ez, 43gp): every row the old version saved is still in the new version's database.
 
     python3 check_kept_rows.py <folder of databases before> <folder of databases after> [--ignore table,table]
     python3 check_kept_rows.py --selftest

@@ -55,13 +55,14 @@ for K in KeyboardAutocorrection KeyboardCheckSpelling KeyboardPrediction Keyboar
 done
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b | tail -2
-# Upgrade run (APP-CHECKLIST 43ez, 43gl; added by App Pipeline tools/add_upgrade_run.py): with E2E_OLD_APP set, the
+# Upgrade run (APP-CHECKLIST 43ez, 43gp; added by App Pipeline tools/add_upgrade_run.py): with E2E_OLD_APP set, the
 # version live on the store runs the flows before E2E_SWITCH_BEFORE, then the app under test is installed over it with
 # its data kept, as an App Store update does; after the first flow on the new build every row the old version saved
 # must be unchanged (check_kept_rows.py), and the rest of the flows run on the carried-over data.
 OLD_APP="${E2E_OLD_APP:-}"
 SWITCH_BEFORE="${E2E_SWITCH_BEFORE:-04-pro-locked}"
 KEPT_IGNORE="${E2E_KEPT_IGNORE:-}"
+UPDATED=0; KEPT_CHECKED=0  # never taken from the caller's environment
 plistof() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
 # Copies every SQLite database of the app (with its journal, then folded in) into $1; fails when there is none.
 app_dbs() {
@@ -74,7 +75,7 @@ app_dbs() {
     for X in -wal -shm; do [ -f "$F$X" ] && cp "$F$X" "$1/"; done
   done < <(find "$DATA" \( -name '*.db' -o -name '*.sqlite' \) -type f 2>/dev/null)
   for F in "$1"/*.db "$1"/*.sqlite; do [ -f "$F" ] && sqlite3 "$F" "pragma wal_checkpoint(TRUNCATE);" >/dev/null 2>&1; done
-  ls "$1"/*.db "$1"/*.sqlite >/dev/null 2>&1
+  find "$1" -maxdepth 1 -type f \( -name '*.db' -o -name '*.sqlite' \) | grep -q .
 }
 kept_rows() {
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
@@ -90,6 +91,10 @@ if [ -n "$OLD_APP" ]; then
   done
   [ -n "$OLD_V" ] && [ -n "$NEW_V" ] && [ "$OLD_V" != "$NEW_V" ] ||
     { echo "ROBOT RUN FAILED: old app version '$OLD_V' and new '$NEW_V' must both be set and differ"; exit 1; }
+  # The workflow names the live build's commit: the old app must have been built from exactly that.
+  if [ -n "${E2E_OLD_COMMIT:-}" ] && [ "$(head -1 "$(dirname "$OLD_APP")/BUILT-FROM.txt" 2>/dev/null)" != "commit $E2E_OLD_COMMIT" ]; then
+    echo "ROBOT RUN FAILED: the old app was not built from the live commit $E2E_OLD_COMMIT"; exit 1
+  fi
   echo "UPGRADE RUN: old app $OLD_V ($(head -1 "$(dirname "$OLD_APP")/BUILT-FROM.txt" 2>/dev/null)) runs the flows before $SWITCH_BEFORE, then $NEW_V is installed over it"
   python3 "$HERE/check_kept_rows.py" --selftest || { echo "ROBOT RUN FAILED: check_kept_rows.py misjudged its samples"; exit 1; }
 fi
@@ -251,12 +256,12 @@ done
 
 # APP-CHECKLIST 43ai/43an: the app's own log never holds what the user typed (the playlist name). A log that could
 # not be collected, or is empty, proves nothing: it fails.
-if ! # Upgrade run: the switch flow was the last one, or the check never ran.
+# Upgrade run: the switch flow was the last one, or the check never ran.
 if [ -n "$OLD_APP" ] && [ "${FAILED:-0}" = 0 ]; then
   if [ "${UPDATED:-0}" = 1 ] && [ "${KEPT_CHECKED:-0}" = 0 ]; then kept_rows && KEPT_CHECKED=1 || FAILED=1; fi
   [ "${KEPT_CHECKED:-0}" = 1 ] || { echo "FAILED: the upgrade step never ran or was never checked"; FAILED=1; }
 fi
-xcrun simctl spawn "$UDID" log show --start "$RUN_STARTED" --style compact \
+if ! xcrun simctl spawn "$UDID" log show --start "$RUN_STARTED" --style compact \
   --predicate "processImagePath CONTAINS \"$NAME\"" > "$OUT/app.log" 2> "$OUT/app-log-errors.txt"; then
   echo "FAILED: collecting the app's log failed: $(head -c 300 "$OUT/app-log-errors.txt")"; FAILED=1
 fi
