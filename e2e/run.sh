@@ -206,10 +206,24 @@ for F in $FLOWS; do
     05-*) snapshot before-restart || FAILED=1 ;;
     06a-*) snapshot before-delete-cancel || FAILED=1 ;;
   esac
-  maestro --device "$UDID" test "$FLOW" \
-    --test-output-dir="$OUT/$F" --debug-output="$OUT/$F/debug" --flatten-debug-output \
-    --format=JUNIT --output="$OUT/$F.xml" 2>&1 | tee "$OUT/$F.console"
-  CODE=${PIPESTATUS[0]}  # the console is kept: a driver that never starts leaves its words only there
+  for FTRY in 1 2; do
+    maestro --device "$UDID" test "$FLOW" \
+      --test-output-dir="$OUT/$F" --debug-output="$OUT/$F/debug" --flatten-debug-output \
+      --format=JUNIT --output="$OUT/$F.xml" 2>&1 | tee "$OUT/$F.console"
+    CODE=${PIPESTATUS[0]}  # the console is kept: a driver that never starts leaves its words only there
+    # A blank screen tree before the flow had touched anything (the Mac's accessibility service stuck while the app
+    # sat idle, run 50113498504) leaves the app as it was: the same flow once more on the same phone (43gv).
+    if [ $CODE -ne 0 ] && [ $FTRY = 1 ] && python3 "$HERE/blank_view.py" "$OUT/$F" && python3 "$HERE/nothing_done.py" "$OUT/$F"; then
+      stood
+      echo "BLANK SCREEN TREE before $F had done anything: the Mac's fault, $F once more on the same phone."
+      mkdir -p "$OUT/blank-tries"; rm -rf "$OUT/blank-tries/$F"
+      mv "$OUT/$F" "$OUT/blank-tries/$F"; mv "$OUT/$F.console" "$OUT/blank-tries/$F.console"
+      xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+      sleep 10
+      continue
+    fi
+    break
+  done
   if [ $CODE -ne 0 ]; then
     FAILED=1
     echo "FAILED: $F (exit $CODE)."
