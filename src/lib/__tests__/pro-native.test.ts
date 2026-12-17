@@ -1,7 +1,7 @@
 // QA sweep 2026-11-24: the paid unlock on the phone (C3, C4, H12), with a pretend App Store, keychain and file store.
 const SKU_ = 'cratebox.pro';
 const mockFiles = new Map<string, string>();
-const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false, hold: null as null | Promise<void> };
+const mockKeychain = { value: null as string | null, refuseWrites: false, refuseReads: false, hold: null as null | Promise<void>, readHold: null as null | Promise<void> };
 const mockFileRefuse = { on: false };
 const mockMoveRefuse = { on: false };
 const mockTextHang = new Set<string>();
@@ -19,7 +19,7 @@ const mockIap = {
 jest.mock('expo-iap', () => mockIap);
 jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
 jest.mock('expo-secure-store', () => ({
-  getItemAsync: async () => { if (mockKeychain.refuseReads) throw new Error('keychain locked'); return mockKeychain.value; },
+  getItemAsync: async () => { if (mockKeychain.readHold) await mockKeychain.readHold; if (mockKeychain.refuseReads) throw new Error('keychain locked'); return mockKeychain.value; },
   setItemAsync: async (_k: string, v: string) => {
     if (mockKeychain.refuseWrites) throw new Error('keychain refused');
     const h = mockKeychain.hold;
@@ -72,6 +72,7 @@ beforeEach(() => {
   mockKeychain.refuseWrites = false;
   mockKeychain.refuseReads = false;
   mockKeychain.hold = null;
+  mockKeychain.readHold = null;
   mockFileRefuse.on = false;
   mockMoveRefuse.on = false;
   mockTextHang.clear();
@@ -554,3 +555,61 @@ test('43fc: a saved copy that never answers cannot hold the launch check', async
   await p.startPro();
   expect(p._state().status).not.toBe('checking');
 }, 20_000);
+
+// ---- Codex re-read of the 1.0.1 update (2026-12-17) ----
+test('Codex re-read: an older check that says "not bought" while Restore is syncing does not take Pro away', async () => {
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  expect(p.isPro()).toBe(true);
+  let older!: (v: unknown[]) => void;
+  let sync!: () => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { older = r; }));
+  mockIap.restorePurchases.mockImplementationOnce(() => new Promise<undefined>(r => { sync = () => r(undefined); }));
+  void p.refresh();
+  await new Promise(res => setTimeout(res, 0));
+  const r = p.restore();
+  await new Promise(res => setTimeout(res, 0));
+  older([]); // the older check's answer lands while Apple is still syncing the Restore
+  await new Promise(res => setTimeout(res, 0));
+  expect(p.isPro()).toBe(true);
+  sync();
+  expect(await r).toBe('restored');
+  expect(p.isPro()).toBe(true);
+});
+
+test('Codex re-read: a Restore tapped while the launch read is still out never saves "not bought" over the purchase', async () => {
+  mockKeychain.value = '1@5';
+  let readDone!: () => void;
+  mockKeychain.readHold = new Promise<void>(r => { readDone = r; });
+  const p = load();
+  const started = p.startPro();
+  const r = p.restore();
+  expect(await r).toBe('none');
+  mockIap.getAvailablePurchases.mockImplementation(async () => { throw new Error('no signal'); });
+  readDone();
+  await started;
+  await settle();
+  expect(mockKeychain.value).toBe('1@5');
+  expect(p.isPro()).toBe(true); // the store cannot be asked again: the payer stays unlocked
+});
+
+test('Codex re-read: Restore does not say "none found" when a newer check is still asking', async () => {
+  mockIap.getAvailablePurchases.mockImplementation(async () => owned);
+  const p = load();
+  await p.startPro();
+  let restoreLookup!: (v: unknown[]) => void;
+  let newer!: (v: unknown[]) => void;
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { restoreLookup = r; }));
+  const r = p.restore();
+  await new Promise(res => setTimeout(res, 0));
+  mockIap.getAvailablePurchases.mockImplementationOnce(() => new Promise(r => { newer = r; }));
+  void p.refresh();
+  await new Promise(res => setTimeout(res, 0));
+  restoreLookup([]);
+  expect(await r).toBe('failed');
+  expect(p.isPro()).toBe(true);
+  newer(owned);
+  await new Promise(res => setTimeout(res, 0));
+  expect(p.isPro()).toBe(true);
+});

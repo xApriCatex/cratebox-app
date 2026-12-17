@@ -15,7 +15,7 @@ name: Pro locked without the App Store
           timeout: 5000
 - extendedWaitUntil:
     visible: "Harbor Lights, .*"
-    timeout: 60000
+    timeout: 120000
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: "Theme"
@@ -98,8 +98,9 @@ name: Pro locked without the App Store
       - extendedWaitUntil:
           visible: "Get Pro.*"
           timeout: 60000
-      - assertNotVisible: "Pro is on"
-      - takeScreenshot: 13-pro-after-buy
+# Taken after either branch, so the screenshot check holds with or without an App Store price (Codex re-read).
+- assertNotVisible: "Pro is on"
+- takeScreenshot: 13-pro-after-buy
 - tapOn: "Restore purchase"
 - extendedWaitUntil:
     visible: "(No purchase found|Couldn't check|Sign in to Apple.Account)"

@@ -86,17 +86,23 @@ export const _saved = () => saving;
 export const retryProSave = () => latest ? save(latest) : Promise.resolve();
 
 type Purchase = IAP.Purchase;
+const superseded = (id: number, purchases: readonly Purchase[]) => !purchases.length && [...asking].some(q => q > id);
+// The launch read of the saved copies is still out; heldBack: the answer that was shown but not saved because of it.
+let launchReadOut = false;
+let heldBack = 0;
 function applyAnswer(id: number, purchases: readonly Purchase[]) {
   // Codex 1.0.1 read (APP-CHECKLIST 43gm, 41b): a "not bought" from an older question never counts while a newer one is
   // still asking (as in 1.0): if that one then gets no answer, the remembered purchase stands and is asked about again.
   // A newer question that already ended with no answer does not hold it back.
-  if (!purchases.length && [...asking].some(q => q > id)) return Promise.resolve();
+  if (superseded(id, purchases)) return Promise.resolve();
   answered = id;
   unsure = false;
   const value = purchases.length ? '1' : '0';
   // 43gm: "not bought" is shown but never saved while a saved copy could not be read at launch: it may hold the purchase,
   // and a stamped "0" would outrank it at every later offline launch. It is saved at the first check after it reads.
-  const holdBack = value === '0' && unreadAtLaunch;
+  // The same while that launch read is still out (a Restore tapped straight after opening; Codex re-read).
+  const holdBack = value === '0' && (unreadAtLaunch || launchReadOut);
+  heldBack = holdBack ? id : 0;
   const answer: SavedAnswer = latest?.value === value ? latest : { value, durable: false, complete: false };
   if (!holdBack) latest = answer;
   hadCopy ||= value === '1';
@@ -287,12 +293,16 @@ export async function startPro() {
   startedOnce = true;
   const seen = answered;
   // The remembered answer only fills the gap before the first check; anything newer wins.
+  launchReadOut = true;
   const cached = await recall(CACHE_KEY);
+  launchReadOut = false;
   unreadAtLaunch = recallMissedACopy();
   keychainFailed = cached === undefined;
   hadCopy ||= cached === undefined || cached === '1';
   // Rule 42a: a copy of the app built without the App Store part never unlocks, not even from a remembered purchase.
-  if (cached === '1' && seen === answered && iap) set({ status: 'owned' });
+  // A "not bought" held back while this read was out does not outrank the purchase it found: the check below asks again,
+  // and a store that cannot be asked keeps the payer unlocked (43gm).
+  if (cached === '1' && (seen === answered || heldBack === answered) && iap) set({ status: 'owned' });
   await refresh();
   await loadPrice();
 }
@@ -397,8 +407,11 @@ function found(wasPro: boolean): RestoreResult {
 
 async function doRestore(dropped: () => boolean, wasPro: boolean): Promise<RestoreResult> {
   set({ busy: true, error: null });
+  // Registered before the sync, so an older check's "not bought" cannot land while Apple is still syncing (41b, 43gm).
+  const first = ++question;
+  asking.add(first);
   try {
-    let id = ++question;
+    let id = first;
     if (!(await connect()) || !iap) {
       if (!dropped() && (!iap || nativeBroken)) set({ error: STORE_MISSING });
       return 'failed';
@@ -422,9 +435,12 @@ async function doRestore(dropped: () => boolean, wasPro: boolean): Promise<Resto
       return found(wasPro);
     }
     if (!synced && !purchases.length) return found(wasPro);
+    // A newer check is still asking: this "not bought" decides nothing, so it is not reported as "none found" either.
+    if (superseded(id, purchases)) return found(wasPro);
     void applyAnswer(id, purchases);
     return purchases.length ? 'restored' : 'none';
   } finally {
+    asking.delete(first);
     if (!dropped()) set({ busy: false });
   }
 }
