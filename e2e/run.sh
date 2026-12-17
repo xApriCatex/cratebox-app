@@ -104,6 +104,23 @@ if [ -n "$OLD_APP" ]; then
     { echo "ROBOT RUN FAILED: the old version is not the one installed"; exit 1; }
 fi
 NAME="$(basename "$APP" .app)"
+# What the app and the phone were doing when a flow failed, kept before any retry (APP-CHECKLIST 43gv): a blank screen
+# tree can also be the app frozen while iOS shows its saved picture, so the main thread is printed into the log.
+stood() {
+  xcrun simctl io "$UDID" screenshot "$OUT/$F-at-failure.png" >/dev/null 2>&1 || true
+  local PID; PID="$(pgrep -f "\.app/$NAME\$" | head -1)"
+  if [ -n "$PID" ]; then
+    echo "The app was running (pid $PID); where its threads stood: $F-where-the-app-stood.txt"
+    sample "$PID" 3 -file "$OUT/$F-where-the-app-stood.txt" >/dev/null 2>&1 || true
+    awk '/Call graph:/{on=1} on' "$OUT/$F-where-the-app-stood.txt" 2>/dev/null | head -45 || true
+  else
+    echo "The app was not running when the flow failed (processes with its name: $(pgrep -fl "$NAME" | head -3))."
+  fi
+  xcrun simctl spawn "$UDID" log show --last 3m --style compact \
+    --predicate "process == \"$NAME\" OR (process == \"SpringBoard\" AND eventMessage CONTAINS[c] \"$BUNDLE\")" \
+    > "$OUT/$F-system-log.txt" 2>/dev/null || true
+  echo "System log, last lines ($F-system-log.txt):"; tail -25 "$OUT/$F-system-log.txt" | cut -c1-220
+}
 
 container() { xcrun simctl get_app_container "$UDID" "$BUNDLE" data 2>/dev/null; }
 # The music folder (Documents, what the Files app shows as "Cratebox").
@@ -201,6 +218,7 @@ for F in $FLOWS; do
     # wiped phone. Every other failure stays a failure.
     if ! xcrun simctl list devices | grep "$UDID" | grep -q "(Booted)" ||
        { grep -rqs -e "DeviceUnreachableException" -e "Device became unreachable" -e "IOSDriverTimeoutException" -e "iOS driver not ready in time" "$OUT/$F" "$OUT/$F.console" || python3 "$HERE/blank_view.py" "$OUT/$F"; }; then
+      stood
       echo "SIMULATOR DIED during $F: the phone or the robot's driver on it stopped answering, so this run proves nothing either way."
       exit 75
     fi
