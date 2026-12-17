@@ -53,36 +53,53 @@ name: Pro locked without the App Store
     element: "Restore purchase"
     direction: DOWN
     timeout: 20000
-- assertVisible: "Get Pro.*"
-- takeScreenshot: 12-pro
-# No App Store here: asking to buy must come back with Pro still off and the screen still working. Apple's own
-# "Sign in to Apple Account" box may come up over the app (Apple writes it with a non-breaking space, hence the dot);
-# Cancel it as a person without the account would.
-- tapOn: "Get Pro.*"
+# 1.0.1: the buy button shows only with an App Store price; without one (usual on a simulator) the screen says it
+# couldn't get the price and offers Try again (Codex 1.0.1 read). Either state is right; a blank one is not.
 - extendedWaitUntil:
-    visible: "(Sign in to Apple.Account|Couldn't reach the App Store.*|Waiting for the App Store.*|Get Pro.*)"
+    visible: "(Get Pro.*|.*Couldn't get the price from the App Store.*)"
     timeout: 30000
-- repeat:
-    while:
-      visible: '(Sign in to Apple.Account|You must enter both your Apple.Account and password\.)'
-    times: 4
-    commands:
-      - tapOn: "Cancel"
-      - waitForAnimationToEnd:
-          timeout: 5000
-- extendedWaitUntil:
-    visible: "(Get Pro.*|OK)"
-    timeout: 60000
+- takeScreenshot: 12-pro
 - runFlow:
     when:
-      visible: "OK"
+      visible: "Try again"
     commands:
-      - tapOn: "OK"
-- extendedWaitUntil:
-    visible: "Get Pro.*"
-    timeout: 60000
-- assertNotVisible: "Pro is on"
-- takeScreenshot: 13-pro-after-buy
+      # Try again must answer: a price, or the same words back, never a dead screen.
+      - tapOn: "Try again"
+      - extendedWaitUntil:
+          visible: "(Get Pro.*|.*Couldn't get the price from the App Store.*)"
+          timeout: 30000
+- runFlow:
+    when:
+      visible: "Get Pro.*"
+    commands:
+      # No App Store here: asking to buy must come back with Pro still off and the screen still working. Apple's own
+      # "Sign in to Apple Account" box may come up over the app (Apple writes it with a non-breaking space, hence the dot);
+      # Cancel it as a person without the account would.
+      - tapOn: "Get Pro.*"
+      - extendedWaitUntil:
+          visible: "(Sign in to Apple.Account|Couldn't reach the App Store.*|Waiting for the App Store.*|Get Pro.*)"
+          timeout: 30000
+      - repeat:
+          while:
+            visible: '(Sign in to Apple.Account|You must enter both your Apple.Account and password\.)'
+          times: 4
+          commands:
+            - tapOn: "Cancel"
+            - waitForAnimationToEnd:
+                timeout: 5000
+      - extendedWaitUntil:
+          visible: "(Get Pro.*|OK)"
+          timeout: 60000
+      - runFlow:
+          when:
+            visible: "OK"
+          commands:
+            - tapOn: "OK"
+      - extendedWaitUntil:
+          visible: "Get Pro.*"
+          timeout: 60000
+      - assertNotVisible: "Pro is on"
+      - takeScreenshot: 13-pro-after-buy
 - tapOn: "Restore purchase"
 - extendedWaitUntil:
     visible: "(No purchase found|Couldn't check|Sign in to Apple.Account)"
@@ -101,7 +118,7 @@ name: Pro locked without the App Store
 - takeScreenshot: 14-pro-after-restore
 - tapOn: "OK"
 - assertNotVisible: "Pro is on"
-- assertVisible: "Get Pro.*"
+- assertVisible: "(Get Pro.*|.*Couldn't get the price from the App Store.*)"
 - runFlow:
     file: ../sub/back.yaml
     env:

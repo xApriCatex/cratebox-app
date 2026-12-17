@@ -89,7 +89,9 @@ export function reconcile(known: readonly Known[], found: readonly Found[]): Sca
  */
 export function freshen(rows: readonly Track[], current: readonly Track[], reread: ReadonlySet<string>): Track[] {
   const byId = new Map(current.map(t => [t.id, t]));
-  const files = new Set(current.map(t => key(t.file)));
+  // Only a song still in the library holds its path: one set aside when another recording took its place (and kept for
+  // its history) must not stop a third recording at that path from being added (Codex 1.0.1 read).
+  const files = new Set(current.filter(t => !t.unavailable).map(t => key(t.file)));
   const out: Track[] = [];
   for (const r of rows) {
     const cur = byId.get(r.id);

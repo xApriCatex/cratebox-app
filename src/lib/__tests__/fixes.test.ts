@@ -26,6 +26,11 @@ describe('freshen: rows read during a scan meet the library as it is now', () =>
     const rows = [T({ id: 'n1', file: 'rock/song.mp3' }), T({ id: 'n2', file: 'Jazz/New.mp3' })];
     expect(freshen(rows, [listed], new Set()).map(t => t.id)).toEqual(['n2']);
   });
+  test('Codex 1.0.1: a song set aside at a path (A replaced by B) does not stop a third recording C there', () => {
+    const a = T({ id: 'a', file: 'Rock/Song.mp3', unavailable: true });
+    const c = T({ id: 'c', file: 'Rock/Song.mp3' });
+    expect(freshen([c], [a], new Set()).map(t => t.id)).toEqual(['c']);
+  });
 });
 
 describe('reconcile: a file rewritten at the same size', () => {
