@@ -5,7 +5,6 @@ import { AccessibilityInfo, FlatList, Platform, Pressable, StyleSheet, Text, use
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Art, Icon, IconButton, PlayShuffle, runImport, SongList } from '@/components/music';
-import { Notices } from '@/components/notices';
 import { Button, HEADING_MAX, Muted, Segmented } from '@/components/ui';
 import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
@@ -38,7 +37,6 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
         <IconButton name="plus" label="Import music from Files" onPress={() => void runImport()} color={c.accent} />
         <IconButton name="gearshape" label="Settings" onPress={() => router.push('/settings')} color={c.accent} />
       </View>
-      <Notices />
       {scan.busy ? <Muted accessibilityLiveRegion="polite">Reading your music… {scan.total ? `${scan.done} of ${scan.total}` : ''}</Muted> : null}
       {scan.error && !scan.inboxStalled ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
       {tracks.length ? (

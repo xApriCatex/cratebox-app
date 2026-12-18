@@ -5,7 +5,6 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Art, Icon, IconButton, newPlaylist } from '@/components/music';
-import { Notices } from '@/components/notices';
 import { HEADING_MAX, Muted, useClock } from '@/components/ui';
 import { byKey, fmtCount, countSmart, type Track } from '@/lib/library';
 import { usePro } from '@/lib/pro';
@@ -44,7 +43,6 @@ export default function Playlists() {
           <Text style={st.title} accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX}>Playlists</Text>
           <IconButton name="plus" label="New playlist" color={c.accent} onPress={() => void newPlaylist(id => router.push({ pathname: '/playlist/[id]', params: { id } }))} />
         </View>
-        <Notices />
         {lists.length === 0 ? <Muted style={st.pad}>No playlists yet. Tap + to make one, or touch and hold any song and choose Add to a playlist.</Muted> : null}
         {lists.map(p => {
           const items = p.items.map(id => byId.get(id)).filter((t): t is Track => !!t);

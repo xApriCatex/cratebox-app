@@ -2,9 +2,10 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconButton } from '@/components/music';
-import { SavingWarning } from '@/components/notices';
+import { Notices, SavingWarning } from '@/components/notices';
 import { runHeaderAction, useHeaderLabel } from '@/lib/header';
 
 import { invalidateScan, scan, tidyCovers, watchFolder } from '@/lib/importer';
@@ -36,6 +37,7 @@ function useHeaderButtons(accent: string) {
 export default function RootLayout() {
   const c = useC();
   const hb = useHeaderButtons(c.accent);
+  const insets = useSafeAreaInsets();
   // Launch: Pro from the App Store, the player as it was left, then the music folder read for new or removed songs,
   // read again whenever the app comes back to the front (music copied in from a computer or the Files app meanwhile).
   useEffect(() => {
@@ -81,6 +83,9 @@ export default function RootLayout() {
         <Stack.Screen name="add-songs" options={{ ...modal, title: 'Add songs', headerRight: hb.addSongs }} />
         <Stack.Screen name="smart-edit" options={{ ...modal, title: 'Smart playlist', headerRight: hb.smartEdit }} />
       </Stack>
+      {/* What just happened, floating above the tabs and the mini player: inside the page it pushed the rows down and let them jump
+          back five seconds later, so a tap could land on the wrong row (APP-CHECKLIST 43gz). */}
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 124, maxWidth: 616, alignSelf: 'center' }}><Notices /></View>
     </ThemeProvider>
   );
 }

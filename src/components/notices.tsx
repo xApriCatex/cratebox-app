@@ -55,7 +55,8 @@ export function Notices() {
     if (spoken && Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(words);
   }, [spoken]); // eslint-disable-line react-hooks/exhaustive-deps -- once per message, not on every tick
   if (blocked) return null;
-  if (flash) return <View style={st.bar} accessibilityLiveRegion="polite"><Text style={st.text}>{flash.text}</Text></View>;
+  // Taps pass through it: for five seconds it lies over whatever is under it.
+  if (flash) return <View pointerEvents="none" style={st.bar} accessibilityLiveRegion="polite"><Text style={st.text}>{flash.text}</Text></View>;
   return null;
 }
 
