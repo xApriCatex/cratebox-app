@@ -16,7 +16,7 @@ function Line({ title, sub, art, onPress, icon }: { title: string; sub: string; 
   const c = useC();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${title}, ${sub}`} style={({ pressed }) => [st.row, pressed && { backgroundColor: c.cardHigh }]}>
-      {icon ? <View style={st.smartTile}><Icon name={icon} size={20} color={c.accent} /></View> : <Art art={art ?? null} size={52} radius={6} />}
+      {icon ? <View style={st.smartTile}><Icon name={icon} size={20} color={c.accent} /></View> : <Art art={art ?? null} seed={title} size={52} radius={6} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={st.lineTitle} numberOfLines={1}>{title}</Text>
         <Text style={st.lineSub} numberOfLines={1}>{sub}</Text>
