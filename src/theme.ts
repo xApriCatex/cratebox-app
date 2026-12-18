@@ -6,14 +6,14 @@ import { useData } from '@/lib/store';
 // Record crate: the free "paper" look is a record sleeve's card stock with label-red; it follows the phone's light or
 // dark setting. Pro adds three always-dark looks named after where records live: night, moss and ember.
 export const LIGHT = {
-  bg: '#f3efe6',
-  card: '#fbf8f1',
-  cardHigh: '#e8e2d5',
-  line: '#d9d1c1',
+  bg: '#f1e8d8',
+  card: '#faf4e9',
+  cardHigh: '#e6dbc8',
+  line: '#d6c9b2',
   text: '#1d1b19',
-  muted: '#5b5650', // 6.4:1 on bg
-  faint: '#69635d', // 4.5:1 on cardHigh (43da)
-  accent: '#9b2f25', // label red, 6.6:1 on bg
+  muted: '#5a534b',
+  faint: '#625b53', // 4.5:1 or better on every background (43da, contrast.test.ts)
+  accent: '#9b2f25', // label red
   accentText: '#fbf6ee',
   link: '#9b2f25',
   danger: '#a3402f',

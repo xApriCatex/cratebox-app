@@ -9,6 +9,7 @@ import { menu } from '@/components/confirm';
 import { Art, IconButton, songMenu } from '@/components/music';
 import { SeekBar } from '@/components/seek-bar';
 import { Button, HEADING_MAX, Muted, useClock } from '@/components/ui';
+import { coverSeed } from '@/lib/blank-cover';
 import { artistOf } from '@/lib/library';
 import * as P from '@/lib/player';
 import { usePro } from '@/lib/pro';
@@ -70,7 +71,7 @@ export default function NowPlaying() {
         <IconButton name="ellipsis" label={`More for ${t.title}`} onPress={() => songMenu(t)} />
       </View>
       <ScrollView contentContainerStyle={st.body} bounces={false}>
-        <View style={st.art}><View style={[st.shadow, { width: size, height: size }]}><Art art={t.art} size={size} radius={12} /></View></View>
+        <View style={st.art}><View style={[st.shadow, { width: size, height: size }]}><Art art={t.art} seed={coverSeed(t)} size={size} radius={12} /></View></View>
         <View style={st.words}>
           <Text style={st.title} numberOfLines={2} accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX}>{t.title}</Text>
           <Text style={st.artist} numberOfLines={1} onPress={() => { router.back(); router.push({ pathname: '/artist/[name]', params: { name: artistOf(t) } }); }}

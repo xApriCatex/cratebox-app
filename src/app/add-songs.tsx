@@ -7,6 +7,7 @@ import { attempt } from '@/components/attempt';
 import { Missing } from '@/components/detail';
 import { Art, Icon } from '@/components/music';
 import { Field } from '@/components/ui';
+import { coverSeed } from '@/lib/blank-cover';
 import { useHeaderAction } from '@/lib/header';
 import { artistOf, search, sortSongs } from '@/lib/library';
 import { addToPlaylist, setFlash, useData } from '@/lib/store';
@@ -48,7 +49,7 @@ export default function AddSongs() {
           return (
             <Pressable onPress={() => flip(t.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on}
               accessibilityLabel={`${t.title}, ${artistOf(t)}`} style={({ pressed }) => [st.row, pressed && { backgroundColor: c.cardHigh }]}>
-              <Art art={t.art} size={42} />
+              <Art art={t.art} seed={coverSeed(t)} size={42} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={st.title} numberOfLines={1}>{t.title}</Text>
                 <Text style={st.sub} numberOfLines={1}>{artistOf(t)}</Text>

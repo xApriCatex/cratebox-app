@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { attempt } from '@/components/attempt';
 import { ask, confirm, menu, type MenuItem, notify } from '@/components/confirm';
+import { blankCover, coverSeed } from '@/lib/blank-cover';
 import { coverUri, deleteSongFile, fileVersion, importFromFiles, listedCount, scan } from '@/lib/importer';
 import { albums, artistOf, fmtTime, folderOf, formatOf, type Track, UNKNOWN_ALBUM } from '@/lib/library';
 import * as P from '@/lib/player';
@@ -46,16 +47,11 @@ export function IconButton({ name, label, onPress, size = 24, color, on }: { nam
 }
 
 // ---- cover art ----
-export function Art({ art, size, radius = 6 }: { art: string | null; size: number; radius?: number }) {
-  const st = useSt();
-  const c = useC();
+export function Art({ art, seed, size, radius = 6 }: { art: string | null; seed: string; size: number; radius?: number }) {
   const uri = coverUri(art);
-  if (uri) return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: radius }} contentFit="cover" accessibilityIgnoresInvertColors transition={120} />;
-  return (
-    <View style={[st.noArt, { width: size, height: size, borderRadius: radius }]} accessible={false}>
-      <Icon name="music.note" size={Math.max(14, size * 0.36)} color={c.faint} />
-    </View>
-  );
+  // A cover that can't be shown (its file went missing) leaves the drawn one in its place.
+  return <Image source={uri ? { uri } : blankCover(seed)} placeholder={uri ? blankCover(seed) : undefined} placeholderContentFit="cover"
+    style={{ width: size, height: size, borderRadius: radius }} contentFit="cover" accessible={false} accessibilityIgnoresInvertColors transition={uri ? 120 : 0} />;
 }
 
 // ---- the song menu ----
@@ -185,7 +181,7 @@ export const SongRow = memo(function SongRow({ t, onPress, number, art = true, e
         accessibilityHint="Plays the song. Touch and hold for more."
         accessibilityActions={[{ name: 'more', label: 'More' }]} onAccessibilityAction={() => songMenu(t, extra)}
         style={({ pressed }) => [st.row, st.rowSong, pressed && { backgroundColor: c.cardHigh }]}>
-        {art ? <Art art={t.art} size={46} /> : <Text style={[st.num, playing && { color: c.accent }]}>{number ?? ''}</Text>}
+        {art ? <Art art={t.art} seed={coverSeed(t)} size={46} /> : <Text style={[st.num, playing && { color: c.accent }]}>{number ?? ''}</Text>}
         <View style={st.rowText}>
           <Text style={[st.title, playing && { color: c.accent }, !t.playable && { color: c.faint }]} numberOfLines={lines}>{t.title}</Text>
           <Text style={st.sub} numberOfLines={lines}>{line2}</Text>
@@ -262,7 +258,7 @@ export function MiniPlayer({ inline, floating }: { inline?: boolean; floating?: 
     <View style={[st.mini, floating && st.miniFloating, inline && { paddingVertical: 2 }]}>
       <Pressable onPress={() => router.push('/now')} accessibilityRole="button" accessibilityLabel={`Now playing: ${t.title}, ${artistOf(t)}`}
         accessibilityHint="Opens the player" style={st.miniSong}>
-        {inline ? null : <Art art={t.art} size={38} radius={5} />}
+        {inline ? null : <Art art={t.art} seed={coverSeed(t)} size={38} radius={5} />}
         <View style={st.rowText}>
           <Text style={st.miniTitle} numberOfLines={1}>{t.title}</Text>
           {inline ? null : <Text style={st.sub} numberOfLines={1}>{t.artist ?? artistOf(t)}</Text>}
@@ -279,7 +275,6 @@ export const useSt = themed(c => StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.bg },
   list: { paddingBottom: 160, maxWidth: 640, width: '100%', alignSelf: 'center' },
   iconBtn: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
-  noArt: { backgroundColor: c.cardHigh, alignItems: 'center', justifyContent: 'center' },
   row: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: S.m, paddingRight: S.s, paddingVertical: 7 },
   rowOuter: { flexDirection: 'row', alignItems: 'center', paddingRight: S.s },
   rowSong: { flex: 1, minWidth: 0, paddingRight: 0 },

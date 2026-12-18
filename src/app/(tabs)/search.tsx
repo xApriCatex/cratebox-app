@@ -25,14 +25,14 @@ export default function Search() {
       {artistHits.map(a => (
         <Pressable key={a.name} onPress={() => router.push({ pathname: '/artist/[name]', params: { name: a.name } })} accessibilityRole="button"
           accessibilityLabel={`Artist: ${a.name}`} style={st.hit}>
-          <Art art={a.tracks.find(t => t.art)?.art ?? null} size={40} radius={20} />
+          <Art art={a.tracks.find(t => t.art)?.art ?? null} seed={a.name} size={40} radius={20} />
           <Text style={st.hitText} numberOfLines={1}>{a.name}</Text><Muted>Artist</Muted>
         </Pressable>
       ))}
       {albumHits.map(a => (
         <Pressable key={a.key} onPress={() => router.push({ pathname: '/album/[key]', params: { key: a.key } })} accessibilityRole="button"
           accessibilityLabel={`Album: ${a.title}, ${a.artist}`} style={st.hit}>
-          <Art art={a.art} size={40} />
+          <Art art={a.art} seed={a.title} size={40} />
           <Text style={st.hitText} numberOfLines={1}>{a.title}</Text><Muted numberOfLines={1}>Album</Muted>
         </Pressable>
       ))}

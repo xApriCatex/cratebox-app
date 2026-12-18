@@ -101,7 +101,7 @@ export default function Library() {
           renderItem={({ item: a }) => (
             <Pressable onPress={() => router.push({ pathname: '/album/[key]', params: { key: a.key } })} style={({ pressed }) => [{ width: size, gap: 4, marginBottom: S.m }, pressed && { opacity: 0.7 }]}
               accessibilityRole="button" accessibilityLabel={`${a.title}, ${a.artist}`}>
-              <Art art={a.art} size={size} radius={8} />
+              <Art art={a.art} seed={a.title} size={size} radius={8} />
               <Text style={st.cardTitle} numberOfLines={1}>{a.title}</Text>
               <Text style={st.cardSub} numberOfLines={1}>{a.artist}</Text>
             </Pressable>
@@ -121,7 +121,7 @@ export default function Library() {
       <FlatList data={rows} keyExtractor={r => r.key} ListHeaderComponent={header} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={st.list}
         renderItem={({ item: r }) => (
           <Pressable onPress={r.go} accessibilityRole="button" accessibilityLabel={`${r.title}, ${r.sub}`} style={({ pressed }) => [st.row, pressed && { backgroundColor: c.cardHigh }]}>
-            <Art art={r.art} size={46} radius={view === 'artists' ? 23 : 6} />
+            <Art art={r.art} seed={r.title} size={46} radius={view === 'artists' ? 23 : 6} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={st.cardTitle} numberOfLines={1}>{r.title}</Text>
               <Text style={st.cardSub} numberOfLines={1}>{r.sub}</Text>

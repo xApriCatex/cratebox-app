@@ -31,7 +31,7 @@ export function DetailHeader({ title, sub, art, tracks, children }: { title: str
   const seconds = tracks.reduce((s, t) => s + (t.duration ?? 0), 0);
   return (
     <View style={st.wrap}>
-      {art !== undefined ? <View style={st.art}><Art art={art} size={size} radius={10} /></View> : null}
+      {art !== undefined ? <View style={st.art}><Art art={art} seed={title} size={size} radius={10} /></View> : null}
       <Text style={st.title} accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX}>{title}</Text>
       {sub ? <Text style={st.sub}>{sub}</Text> : null}
       <Text style={st.count}>{fmtCount(tracks.length, seconds)}</Text>
