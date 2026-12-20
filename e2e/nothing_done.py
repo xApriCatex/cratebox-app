@@ -1,9 +1,10 @@
 """Did a failed flow do nothing to the app before it failed?  (APP-CHECKLIST 43gv)
 
-    python3 nothing_done.py <flow output dir>     exit 0: only launches, waits, checks and screenshots completed
+    python3 nothing_done.py <flow output dir>     exit 0: only launches, waits, checks and screenshots were begun
 
 A blank screen tree right after launch, before any tap or typing, leaves the app as it was, so the same flow may run
-once more on the same phone. Anything else (a tap, typed text, a scroll, a nested flow) and the flow is not repeated.
+once more on the same phone. Anything else (a tap, typed text, a scroll, a nested flow) and the flow is not repeated, also
+when it was begun and never reported back: the app may have had the tap although the robot's tool died.
 """
 import glob
 import json
@@ -28,8 +29,8 @@ def main():
             return 1
         for c in cmds:
             kind = next(iter(c.get('command', {})), '?')
-            if c.get('metadata', {}).get('status') == 'COMPLETED' and kind not in HARMLESS:
-                print(f'nothing_done: {kind} had already run, so the flow is not repeated')
+            if c.get('metadata', {}).get('status') not in ('PENDING', 'SKIPPED') and kind not in HARMLESS:
+                print(f'nothing_done: {kind} had already begun, so the flow is not repeated')
                 return 1
     return 0
 
