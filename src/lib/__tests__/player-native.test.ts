@@ -34,7 +34,7 @@ jest.mock('../store', () => ({
   recordPlay: () => {}, recordSkip: (id: string) => mockStore.skips.push(id), savePosition: (t: number) => mockStore.positions.push(t), setSetting: () => {},
   SAVE_FAILED: 'full',
   setFlash: (t: string) => mockStore.flash.push(t),
-  saveQueue: (q: Q.Queue) => { if (mockStore.failSave) throw new Error('No room left'); mockStore.data.settings.queue = q; },
+  saveQueue: (q: Q.Queue) => { if (mockStore.failSave) throw new Error('SQLITE_FULL: database or disk is full'); mockStore.data.settings.queue = q; },
 }));
 
 const T = (id: string): Track => ({
@@ -116,7 +116,7 @@ test('a damaged song the phone moves on to by itself shows Try again / Skip', ()
 test('a queue change that cannot be saved says so and reports failure', () => {
   mockStore.failSave = true;
   expect(P.playNext('c')).toBe(false);
-  expect(mockStore.flash).toEqual(['No room left']);
+  expect(mockStore.flash).toEqual(['full']); // 43ht: the app's words, not the phone's
 });
 
 test('43dm: Clear Up Next cannot clear a song that was added since the tap target was drawn', () => {
