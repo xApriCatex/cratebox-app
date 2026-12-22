@@ -55,7 +55,7 @@ jest.mock('expo-file-system', () => {
 });
 jest.mock('../paths.native', () => {
   const { Directory } = jest.requireMock('expo-file-system');
-  return { music: () => new Directory('Music'), covers: () => new Directory('Covers') };
+  return { music: () => new Directory('Music'), covers: () => new Directory('Covers'), dirUri: (d: { uri: string }) => d.uri };
 });
 const mockTags = jest.fn<Promise<Tags>, [string]>();
 jest.mock('../tags', () => ({ readTags: (_h: unknown, name: string) => mockTags(name) }));
