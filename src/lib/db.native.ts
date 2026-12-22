@@ -3,7 +3,7 @@
 import * as SQLite from 'expo-sqlite';
 
 import type { Smart, Track } from './library';
-import { checkData, type Data, isTrack, type Playlist } from './model';
+import { checkData, type Data, DEFAULT_SETTINGS, isPlaylist, isSmart, isTrack, newId, type Playlist } from './model';
 import { dirUri, support } from './paths.native';
 
 // Opened on the first read, not when this file loads: an open or upgrade that fails reaches the store's guarded read,
@@ -79,7 +79,11 @@ function tx(f: () => void) {
   if (depth) { f(); return; }
   const d = open();
   depth++;
-  try { d.withTransactionSync(f); } finally { depth--; }
+  const before = damage;
+  if (before.size) damage = new Map(before);
+  try { d.withTransactionSync(f); }
+  catch (e) { damage = before; throw e; }
+  finally { depth--; }
 }
 export const batch = tx;
 
@@ -91,49 +95,91 @@ export function checkWritable() {
   finally { d.execSync('ROLLBACK'); }
 }
 
-let problem = 0;
-// Song rows left out of the last read as damaged. Their file can be found again by a scan.
-let damagedSongs: Record<string, unknown>[] = [];
-/** How many stored rows couldn't be read when the app started (0 when all is well). */
-export const loadProblem = () => problem;
+// A raw row stays in place until its replacement is ready. A rescan can
+// restore a song's file without recovering any of its saved plays or ratings.
+type Damage = { raw: string; file?: string; size?: number } | { archived: string };
+let damage = new Map<string, Damage>();
+export const loadProblem = () => damage.size;
+const rowKey = (table: string, id: string) => JSON.stringify([table, id]);
 
 export function loadAll(): Data {
   const d = open();
+  const bad = new Map<string, Damage>();
   const settings: Record<string, unknown> = {};
-  let unparsed = 0;
   for (const r of d.getAllSync<{ key: string; value: string }>('SELECT * FROM setting')) {
-    try { settings[r.key] = JSON.parse(r.value); } catch { unparsed++; }
+    try {
+      settings[r.key] = JSON.parse(r.value);
+      if (!checkData({ settings: { [r.key]: settings[r.key] } }).bad) continue;
+    } catch { /* preserve the unparsed value */ }
+    bad.set(rowKey('setting', r.key), { raw: r.value });
   }
   const playlists = d.getAllSync<Record<string, unknown>>('SELECT * FROM playlist').map(r => {
-    try { return { id: r.id, name: r.name, items: JSON.parse(String(r.items)), createdAt: r.created_at, updatedAt: r.updated_at }; } catch { return null; }
+    try {
+      const p = { id: r.id, name: r.name, items: JSON.parse(String(r.items)), createdAt: r.created_at, updatedAt: r.updated_at };
+      if (isPlaylist(p)) return p;
+    } catch { /* preserve the entire row */ }
+    bad.set(rowKey('playlist', String(r.id)), { raw: JSON.stringify(r) });
+    return null;
   });
-  const smart = d.getAllSync<{ json: string }>('SELECT json FROM smart').map(r => {
-    try { return JSON.parse(r.json); } catch { return null; }
+  const smart = d.getAllSync<{ id: string; json: string }>('SELECT * FROM smart').map(r => {
+    try { const s = JSON.parse(r.json); if (isSmart(s)) return s; } catch { /* keep original */ }
+    bad.set(rowKey('smart', r.id), { raw: r.json });
+    return null;
   });
-  const unavailable = d.getAllSync<{ json: string }>('SELECT json FROM unavailable_track').map(r => {
-    try { return { ...JSON.parse(r.json), unavailable: true }; } catch { return null; }
+  const unavailable = d.getAllSync<{ id: string; json: string }>('SELECT * FROM unavailable_track').map(r => {
+    try { const t = { ...JSON.parse(r.json), unavailable: true }; if (isTrack(t)) return t; } catch { /* keep original */ }
+    bad.set(rowKey('unavailable_track', r.id), { raw: r.json });
+    return null;
   });
   const rows = d.getAllSync<Record<string, unknown>>('SELECT * FROM track');
-  damagedSongs = rows.filter(r => !isTrack(trackFrom(r)));
-  const tracks = [...rows.map(trackFrom), ...unavailable];
-  const { data, bad } = checkData({ tracks, playlists, smart, settings });
-  problem = bad + unparsed;
+  for (const r of rows) if (!isTrack(trackFrom(r))) {
+    bad.set(rowKey('track', String(r.id)), { raw: JSON.stringify(r), file: r.file as string, size: r.size as number });
+  }
+  // Archive names carry the row key until genuine new data replaces the stand-in.
+  for (const { id } of d.getAllSync<{ id: string }>("SELECT id FROM set_aside WHERE id LIKE 'missing:%'")) {
+    const key = id.slice(id.indexOf(':', 8) + 1);
+    if (!bad.has(key)) bad.set(key, { archived: id });
+  }
+  const { data } = checkData({ tracks: [...rows.map(trackFrom), ...unavailable], playlists, smart, settings });
+  damage = bad;
   return data;
+}
+
+function preserve(table: string, id: string, empty = false) {
+  if (!damage.size) return;
+  const key = rowKey(table, id);
+  const row = damage.get(key);
+  if (!row) return;
+  const d = open();
+  if ('raw' in row) {
+    const name = (empty ? 'missing:' : 'saved:') + newId() + ':' + key;
+    d.runSync('INSERT INTO set_aside (id, json) VALUES (?, ?)', name, row.raw);
+    if (empty) damage.set(key, { archived: name });
+  } else if (!empty) {
+    d.runSync('UPDATE set_aside SET id = ? WHERE id = ?', 'saved:' + row.archived.slice(8), row.archived);
+  }
+  if (!empty) damage.delete(key);
 }
 
 /** The id a damaged row has for this very file, so the song found again keeps its places on playlists. */
 export const damagedId = (t: Pick<Track, 'file' | 'size'>): string | undefined => {
-  const r = damagedSongs.find(x => x.file === t.file && x.size === t.size);
-  return typeof r?.id === 'string' && r.id ? r.id : undefined;
+  for (const [key, row] of damage) {
+    if ('raw' in row && row.file === t.file && row.size === t.size) return JSON.parse(key)[1];
+  }
+  return undefined;
 };
 
-/** The damaged row holding this file or id moves aside as it is, or the healthy one could never be saved beside it. */
-function setAside(d: SQLite.SQLiteDatabase, t: Track) {
-  for (const r of damagedSongs) {
-    if (r.file !== t.file && r.id !== t.id) continue;
-    if (!d.runSync('DELETE FROM track WHERE id IS ? AND file IS ? AND added_at IS ?', r.id as string, r.file as string, r.added_at as number).changes) continue;
-    d.runSync('INSERT INTO set_aside (id, json) VALUES (?, ?)', String(r.id), JSON.stringify(r));
+function preserveSong(t: Track) {
+  if (!damage.size) return;
+  const empty = !(t.plays || t.rating || t.lastPlayed || t.skips || t.lastSkipped || t.noShuffle);
+  for (const [key, row] of damage) {
+    if (!('raw' in row) || row.file !== t.file) continue;
+    const id = JSON.parse(key)[1];
+    preserve('track', id, true);
+    open().runSync('DELETE FROM track WHERE id = ?', id);
   }
+  preserve('track', t.id, empty);
+  preserve('unavailable_track', t.id, empty);
 }
 
 /** Adds or updates many songs in one go (a scan of hundreds of files is one write, not hundreds). */
@@ -142,11 +188,11 @@ export function putTracks(ts: readonly Track[]) {
   const d = open();
   tx(() => {
     for (const t of ts) {
+      preserveSong(t);
       if (t.unavailable) {
         d.runSync('INSERT OR REPLACE INTO unavailable_track (id, json) VALUES (?, ?)', t.id, JSON.stringify(t));
         d.runSync('DELETE FROM track WHERE id = ?', t.id);
       } else {
-        setAside(d, t);
         d.runSync(PUT_TRACK, trackRow(t));
         d.runSync('DELETE FROM unavailable_track WHERE id = ?', t.id);
       }
@@ -158,14 +204,19 @@ export function delTracks(ids: readonly string[]) {
   if (!ids.length) return;
   const d = open();
   tx(() => { for (const id of ids) {
+    preserve('track', id);
+    preserve('unavailable_track', id);
     d.runSync('DELETE FROM track WHERE id = ?', id);
     d.runSync('DELETE FROM unavailable_track WHERE id = ?', id);
   } });
 }
 
 export function putPlaylist(p: Playlist) {
-  open().runSync('INSERT OR REPLACE INTO playlist (id, name, items, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-    noNul(p.id), noNul(p.name), JSON.stringify(p.items), p.createdAt, p.updatedAt);
+  tx(() => {
+    preserve('playlist', noNul(p.id));
+    open().runSync('INSERT OR REPLACE INTO playlist (id, name, items, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+      noNul(p.id), noNul(p.name), JSON.stringify(p.items), p.createdAt, p.updatedAt);
+  });
 }
 
 /** Several playlists at once (a song deleted from the library leaves every playlist it was on). */
@@ -176,11 +227,19 @@ export function putPlaylists(ps: readonly Playlist[]) {
 
 export const delPlaylist = (id: string) => open().runSync('DELETE FROM playlist WHERE id = ?', id);
 
-export const putSmart = (s: Smart) => open().runSync('INSERT OR REPLACE INTO smart (id, json) VALUES (?, ?)', s.id, JSON.stringify(s));
+export const putSmart = (s: Smart) => tx(() => {
+  preserve('smart', s.id);
+  open().runSync('INSERT OR REPLACE INTO smart (id, json) VALUES (?, ?)', s.id, JSON.stringify(s));
+});
 export const delSmart = (id: string) => open().runSync('DELETE FROM smart WHERE id = ?', id);
 
 export function putSetting(key: string, value: unknown) {
-  open().runSync('INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)', key, JSON.stringify(value));
+  const write = () => open().runSync('INSERT OR REPLACE INTO setting (key, value) VALUES (?, ?)', key, JSON.stringify(value));
+  if (!damage.has(rowKey('setting', key))) { write(); return; }
+  tx(() => {
+    preserve('setting', key, value === DEFAULT_SETTINGS[key as keyof typeof DEFAULT_SETTINGS]);
+    write();
+  });
 }
 
 /** Replaces playlists, smart playlists and the song rows in one step (restoring a library backup). */

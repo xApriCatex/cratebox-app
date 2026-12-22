@@ -44,9 +44,11 @@ test('H2: no backup is shared while the saved library could not be read', async 
 
 test('re-read H2: a library read with damaged rows left out is not backed up unless the user agrees', async () => {
   mockState.damaged = 2;
+  mockSavedTracks.push({ id: 'kept', file: 'kept.mp3', rating: 4 } as Track);
   expect(await saveBackupFile()).toBe('damaged');
   expect(mockShared).toEqual([]);
   expect(await saveBackupFile(new Date(), true)).toBe('shared');
+  mockSavedTracks.length = 0;
   expect(mockShared).toHaveLength(1);
 });
 

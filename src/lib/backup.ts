@@ -21,6 +21,8 @@ type Backup = { kind: typeof BACKUP_KIND; version: 1 | 2; savedAt: number; songs
 const looseKey = (s: { title: string; artist: string; album: string | null; duration: number | null }) =>
   `${sortKey(s.title)}|${sortKey(s.artist)}|${sortKey(s.album)}|${Math.round(s.duration ?? -1)}`;
 
+export const hasSongData = (t: Track) => !!(t.plays || t.rating || t.lastPlayed || t.skips || t.lastSkipped || t.noShuffle);
+
 export function makeBackup(d: Pick<Data, 'tracks' | 'playlists' | 'smart'>, now = Date.now()): string {
   const songs: Song[] = [];
   const at = new Map<string, number>();
@@ -34,7 +36,7 @@ export function makeBackup(d: Pick<Data, 'tracks' | 'playlists' | 'smart'>, now 
     }
     return i;
   };
-  for (const t of d.tracks) if (t.plays || t.rating || t.lastPlayed || t.skips || t.noShuffle) ref(t);
+  for (const t of d.tracks) if (hasSongData(t)) ref(t);
   const byId = new Map(d.tracks.map(t => [t.id, t]));
   const playlists = d.playlists.map(p => ({ name: p.name, songs: p.items.map(id => byId.get(id)).filter((t): t is Track => !!t).map(ref) }));
   const pIdx = new Map(d.playlists.map((p, i) => [p.id, `p:${i}`]));

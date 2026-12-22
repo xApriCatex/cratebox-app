@@ -24,6 +24,7 @@ function store<T>(step: () => T): T {
   if (justRecovered) { justRecovered = false; throw new AppError(READ_BACK); }
   try {
     const result = step();
+    if (damaged) damaged = db.loadProblem();
     setNotice({ saveFailed: false });
     return result;
   } catch (e) {

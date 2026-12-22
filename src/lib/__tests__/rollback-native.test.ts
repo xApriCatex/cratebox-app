@@ -134,7 +134,7 @@ it('43bp: a damaged song row is set aside whole, its file found again keeps the 
   expect(next.getData().tracks.map(t => t.id).sort()).toEqual(['a', 'b', 'c', 'new']);
   expect(next.getData().playlists).toEqual(first.getData().playlists);
   const raw = fake().raw('cratebox.db');
-  expect(raw.prepare("SELECT json FROM set_aside WHERE id = 'a'").get()).toEqual({ json: expect.stringMatching(/"plays":7.*"rating":"x"/) });
+  expect(raw.prepare("SELECT json FROM set_aside WHERE id LIKE 'saved:%'").get()).toEqual({ json: expect.stringMatching(/"plays":7.*"rating":"x"/) });
   raw.close();
 });
 
