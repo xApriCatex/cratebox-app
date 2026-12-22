@@ -127,7 +127,10 @@ it('43bp: a damaged song row is set aside whole, its file found again keeps the 
   expect(s.savingBlocked()).toBe(false);
   s.applyScan([{ ...T('found'), file: 'a.mp3' }, T('new')], []);
   const next = launch();
+  expect(next.libraryDamaged()).toBe(1); // 43hn: the scan put back only the file
+  next.setRating('a', 4);
   expect(next.libraryDamaged()).toBe(0);
+  expect(launch().libraryDamaged()).toBe(0);
   expect(next.getData().tracks.map(t => t.id).sort()).toEqual(['a', 'b', 'c', 'new']);
   expect(next.getData().playlists).toEqual(first.getData().playlists);
   const raw = fake().raw('cratebox.db');
@@ -244,4 +247,15 @@ it('43dv: Try again after a refused save checks the disk really takes a write, a
   const raw = fake().raw('cratebox.db');
   expect(raw.prepare("SELECT COUNT(*) AS n FROM setting WHERE key = 'storage_probe'").get()).toEqual({ n: 0 });
   raw.close();
+});
+
+it('43hn: separate damaged settings are kept verbatim before replacement', () => {
+  seeded();
+  for (const raw of ['{broken', 'false']) {
+    block(`INSERT OR REPLACE INTO setting VALUES ('position', '${raw}')`);
+    launch().setSetting('position', 3);
+  }
+  const db = fake().raw('cratebox.db');
+  expect(db.prepare("SELECT COUNT(DISTINCT id) AS n FROM set_aside WHERE json IN ('{broken', 'false')").get()).toEqual({ n: 2 });
+  db.close();
 });

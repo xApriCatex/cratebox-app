@@ -2,7 +2,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { memo, type ReactElement, useCallback, useState } from 'react';
+import { memo, type ReactElement, useCallback, useState, useSyncExternalStore } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -129,10 +129,32 @@ async function deleteSong(t: Track) {
   } catch (e) { setFlash(`Couldn't delete ${t.title}: ${errorWords(e)}`); }
 }
 
+// All entry points share the same cancellable wait. An abandoned picker can
+// still answer, but its result and errors belong only to the original tap.
+let filesWait: { kind: 'music' | 'backup' } | null = null;
+const filesListeners = new Set<() => void>();
+function subscribeFiles(fn: () => void) {
+  filesListeners.add(fn);
+  return () => { filesListeners.delete(fn); };
+}
+export const useFilesWait = () => useSyncExternalStore(subscribeFiles, () => filesWait?.kind, () => undefined);
+function showWait(next: typeof filesWait) {
+  filesWait = next;
+  filesListeners.forEach(fn => fn());
+}
+export async function withFiles(kind: 'music' | 'backup', work: (cancelled: () => boolean) => Promise<void>) {
+  if (filesWait) { showWait(null); return; }
+  const token = { kind };
+  showWait(token);
+  try { await work(() => filesWait !== token); }
+  finally { if (filesWait === token) showWait(null); }
+}
+
 /** The Import button: the Files picker, then one line saying what came in. */
-export async function runImport() {
+export const runImport = () => withFiles('music', async cancelled => {
   try {
-    const r = await importFromFiles();
+    const r = await importFromFiles(cancelled);
+    if (cancelled()) return;
     if (r.added || r.skipped.length) {
       // The importer's own reasons (not audio, phone full), so a copy failure is never blamed on the file's format.
       const why = r.skipped.length === 1 ? ` Skipped ${r.skipped[0]}.` : r.skipped.length ? ` Skipped ${r.skipped.length}: ${r.skipped.slice(0, 2).join('; ')}${r.skipped.length > 2 ? '; …' : ''}.` : '';
@@ -152,8 +174,8 @@ export async function runImport() {
       }
       setFlash(`${r.added ? `Added ${n}.` : ''}${why}`.trim());
     }
-  } catch (e) { setFlash(`Couldn't import: ${errorWords(e)}`); }
-}
+  } catch (e) { if (!cancelled()) setFlash(`Couldn't import: ${errorWords(e)}`); }
+});
 
 /** Asks for a name and makes a playlist; `then` gets its id. */
 export async function newPlaylist(then?: (id: string) => void) {

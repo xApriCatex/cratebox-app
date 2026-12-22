@@ -12,7 +12,7 @@ export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
 export type ImportResult = { added: number; files: string[]; listed: number; skipped: string[]; outcome: ScanOutcome };
 export const listedCount = (_files: readonly string[]) => 0;
 export type DeleteOutcome = ScanOutcome | 'changed' | 'retry';
-export const importFromFiles = async (): Promise<ImportResult> => ({ added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' });
+export const importFromFiles = async (_cancelled?: () => boolean): Promise<ImportResult> => ({ added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' });
 export type FileVersion = { size: number; mtime: number; digest: string };
 export const fileVersion = async (_t: Track): Promise<FileVersion | null> => null;
 export const deleteSongFile = async (_t: Track, _seen: FileVersion | null): Promise<DeleteOutcome> => 'ok';

@@ -5,14 +5,14 @@ import { View } from 'react-native';
 
 import { attempt } from '@/components/attempt';
 import { confirm, notify } from '@/components/confirm';
-import { runImport } from '@/components/music';
+import { runImport, useFilesWait, withFiles } from '@/components/music';
 import { Body, Chip, Chips, Group, H2, Muted, Row, Screen } from '@/components/ui';
 import { planRestore, saveBackupFile } from '@/lib/backup-file';
 import { scan, useScanProgress } from '@/lib/importer';
 import { usePro } from '@/lib/pro';
 import { NEEDS_PRO } from '@/lib/pro-common';
 import { pickText } from '@/lib/share';
-import { getData, needsPaid, replaceLibrary, setFlash, setSetting, useData } from '@/lib/store';
+import { getData, libraryDamaged, needsPaid, replaceLibrary, setFlash, setSetting, useData } from '@/lib/store';
 import { shownTheme, THEME_NAMES } from '@/theme';
 import { errorWords } from '@/lib/error-words';
 
@@ -22,6 +22,7 @@ export default function Settings() {
   const d = useData();
   const { pro } = usePro();
   const progress = useScanProgress();
+  const waiting = useFilesWait();
 
   const pickTheme = (t: (typeof THEME_NAMES)[number][0]) => {
     if (needsPaid('theme', t)) { router.push('/pro'); return; } // read at the tap, through the one gate (43cd)
@@ -32,7 +33,7 @@ export default function Settings() {
     try {
       let r = await saveBackupFile();
       if (r === 'damaged') {
-        const go = await confirm('Part of your library is damaged', "Some saved songs, playlists or settings could not be read, so they would be missing from this backup. Keep any older backup you have: don't replace it with this one.", 'Save anyway');
+        const go = await confirm('Part of your library is damaged', `This backup will leave out ${plural(libraryDamaged(), 'unreadable item', 'unreadable items')}, so keep your older backup.`, 'Save anyway');
         if (!go) return;
         r = await saveBackupFile(new Date(), true);
       }
@@ -42,10 +43,10 @@ export default function Settings() {
   };
 
   // Restoring is free, so a backup made with Pro still comes back after a reinstall before Pro is restored.
-  const restore = async () => {
+  const restore = () => withFiles('backup', async cancelled => {
     try {
       const text = await pickText();
-      if (text === null) return;
+      if (cancelled() || text === null) return;
       const r = planRestore(text);
       if (!attempt(() => replaceLibrary(r.next), "Couldn't restore")) return;
       const parts = [
@@ -56,8 +57,8 @@ export default function Settings() {
         r.adjusted ? `${plural(r.adjusted, 'song', 'songs')} had a play count, rating or date in the backup that couldn't be right; ${r.adjusted === 1 ? 'that number was' : 'those numbers were'} left out or kept in range.` : '',
       ];
       notify('Restored', parts.filter(Boolean).join(' '));
-    } catch (e) { notify("Couldn't restore", errorWords(e)); }
-  };
+    } catch (e) { if (!cancelled()) notify("Couldn't restore", errorWords(e)); }
+  });
 
   const rebuild = async () => {
     try {
@@ -85,7 +86,7 @@ export default function Settings() {
 
       <H2>Library</H2>
       <Group>
-        <Row label="Import from Files" onPress={() => { void runImport(); }} hint="Copies songs into Cratebox's folder" />
+        <Row label={waiting ? 'Waiting for Files… Tap to cancel' : 'Import from Files'} onPress={() => { void runImport(); }} hint="Copies songs into Cratebox's folder" />
         <Row label={progress.busy ? `Checking… ${progress.done} of ${progress.total}` : 'Check the music folder again'} value={plural(d.tracks.length, 'song', 'songs')}
           onPress={() => { if (!progress.busy) void rebuild(); }} hint="Reads every song's details again, for songs you changed on a computer" />
       </Group>
@@ -94,7 +95,7 @@ export default function Settings() {
       <H2>Library backup</H2>
       <Group>
         <Row label="Save a library backup" value={pro ? '' : 'Pro'} onPress={() => { void saveBackup(); }} />
-        <Row label="Restore from a backup" onPress={() => { void restore(); }} />
+        <Row label={waiting ? 'Waiting for Files… Tap to cancel' : 'Restore from a backup'} onPress={() => { void restore(); }} />
       </Group>
       <Muted>A backup is a small file with your playlists, smart playlists, play counts and ratings. The music files are not in it; they are yours in the Files app. Restoring adds to what is here and never deletes anything.</Muted>
 

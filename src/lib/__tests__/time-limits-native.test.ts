@@ -345,3 +345,108 @@ test('Codex 2026-11-28: a Restore given up on while Pro was already on says "cou
   expect(await r).toBe('failed');
   expect(p.isPro()).toBe(true);
 });
+
+const update = (purchase: object) =>
+  (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(p: object) => Promise<void>])[0](purchase);
+const storeError = (code: string) =>
+  (mockIap.purchaseErrorListener.mock.calls[0] as unknown as [(e: object) => void])[0]({ code });
+const paid = { ...owned[0], id: 'purchase' };
+async function ready() {
+  const p = load();
+  mockIap.requestPurchase.mockResolvedValue(undefined);
+  mockIap.fetchProducts.mockResolvedValue([{ id: SKU_, displayPrice: '4.99' }]);
+  await p.startPro();
+  return p;
+}
+
+test('43hi: closing the sheet and a failed Restore keep the reason for waiting', async () => {
+  const p = await ready();
+  storeError('pending');
+  const reason = p._state().error;
+  expect(reason).toBeTruthy();
+  backOnScreen();
+  await wait(1);
+  p.clearError();
+  mockIap.restorePurchases.mockRejectedValueOnce(new Error());
+  await p.restore();
+  expect(p._state()).toMatchObject({ status: 'waiting', error: reason });
+  expect(await p.restore()).toBe('none');
+  expect(p._state()).toMatchObject({ status: 'free', error: null });
+});
+
+test('43hm: late errors, waits and purchases cannot finish Restore', async () => {
+  const p = await ready();
+  const sync = hold<undefined>();
+  mockIap.restorePurchases.mockReturnValueOnce(sync.promise);
+  const restore = p.restore();
+  storeError('cancelled');
+  expect(p._state().busy).toBe(true);
+  storeError('pending');
+  expect(p._state().busy).toBe(true);
+  await update(paid);
+  expect(p._state().busy).toBe(true);
+  mockIap.getAvailablePurchases.mockResolvedValue([paid]);
+  sync.release(undefined);
+  expect(await restore).toBe('restored');
+  expect(p._state().busy).toBe(false);
+});
+
+test('43hm: a minute in front frees Buy and checks, late failures cannot end the next Buy', async () => {
+  const p = await ready();
+  const old = hold<undefined>();
+  mockIap.requestPurchase.mockReturnValueOnce(old.promise.then(() => { throw new Error(); }));
+  const first = p.buy();
+  await wait(1);
+  mockAppState.currentState = 'inactive';
+  await wait(61000);
+  expect(p._state().busy).toBe(true);
+  backOnScreen();
+  await wait(59999);
+  expect(p._state().busy).toBe(true);
+  mockIap.getAvailablePurchases.mockClear();
+  await wait(2);
+  expect(p._state().busy).toBe(false);
+  expect(mockIap.getAvailablePurchases).toHaveBeenCalled();
+  await p.buy();
+  old.release(undefined);
+  await first;
+  storeError('cancelled');
+  expect(p._state().busy).toBe(true);
+  await update(paid);
+  expect(p.isPro()).toBe(true);
+});
+
+test('43hu: empty or unavailable history keeps a late purchase until its own refund', async () => {
+  const p = await ready();
+  await p.buy();
+  await p.refresh();
+  const history = hold<unknown[]>();
+  mockIap.getAvailablePurchases.mockReturnValueOnce(history.promise);
+  const notice = update(paid);
+  expect(p.isPro()).toBe(true);
+  expect(mockIap.getAvailablePurchases).toHaveBeenLastCalledWith({ onlyIncludeActiveItemsIOS: false });
+  history.release([]);
+  await notice;
+  await p.refresh();
+  mockIap.getAvailablePurchases.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error());
+  await p.refresh();
+  mockIap.getAvailablePurchases.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...paid, id: 'old', revocationDateIOS: 1 }]);
+  await p.refresh();
+  expect(p.isPro()).toBe(true);
+  mockIap.getAvailablePurchases.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...paid, revocationDateIOS: 1 }]);
+  await p.refresh();
+  expect(p.isPro()).toBe(false);
+});
+
+test('43hu: synced account change and refund notice end protection', async () => {
+  const p = await ready();
+  await update(paid);
+  mockIap.restorePurchases.mockRejectedValueOnce(new Error());
+  await p.restore();
+  expect(p.isPro()).toBe(true);
+  expect(await p.restore()).toBe('none');
+  expect(p.isPro()).toBe(false);
+  await update(paid);
+  await update({ ...paid, revocationDateIOS: 1 });
+  expect(p.isPro()).toBe(false);
+});

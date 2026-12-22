@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Art, Icon, IconButton, PlayShuffle, runImport, SongList } from '@/components/music';
+import { Art, Icon, IconButton, PlayShuffle, runImport, SongList, useFilesWait } from '@/components/music';
 import { Button, HEADING_MAX, Muted, Segmented } from '@/components/ui';
 import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
@@ -18,6 +18,7 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
   const c = useC();
   const { tracks } = useData();
   const scan = useScanProgress();
+  const waiting = useFilesWait();
   // VoiceOver ignores live regions, so the start and end of a scan, and any scan error, are spoken on iOS.
   const wasBusy = useRef(scan.busy);
   useEffect(() => {
@@ -34,9 +35,10 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
     <View style={st.header}>
       <View style={st.titleRow}>
         <Text style={st.title} accessibilityRole="header" maxFontSizeMultiplier={HEADING_MAX}>Library</Text>
-        <IconButton name="plus" label="Import music from Files" onPress={() => void runImport()} color={c.accent} />
+        <IconButton name={waiting ? 'xmark' : 'plus'} label={waiting ? 'Stop waiting for Files' : 'Import music from Files'} onPress={() => void runImport()} color={c.accent} />
         <IconButton name="gearshape" label="Settings" onPress={() => router.push('/settings')} color={c.accent} />
       </View>
+      {waiting ? <Muted accessibilityLiveRegion="polite">Waiting for Files… Tap × to stop waiting.</Muted> : null}
       {scan.busy ? <Muted accessibilityLiveRegion="polite">Reading your music… {scan.total ? `${scan.done} of ${scan.total}` : ''}</Muted> : null}
       {scan.error && !scan.inboxStalled ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
       {tracks.length ? (
@@ -59,6 +61,7 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
 }
 
 function Empty() {
+  const waiting = useFilesWait();
   const st = useSt();
   const scan = useScanProgress();
   if (scan.busy) return null;
@@ -66,7 +69,7 @@ function Empty() {
     <View style={st.empty}>
       <Text style={st.emptyTitle} accessibilityRole="header">Your crate is empty</Text>
       <Muted>Cratebox plays the music files you own: MP3, M4A (AAC and Apple Lossless), FLAC, WAV and AIFF. Nothing streams, nothing needs an account.</Muted>
-      <Button label="Import from Files" onPress={() => void runImport()} big />
+      <Button label={waiting ? 'Stop waiting for Files' : 'Import from Files'} onPress={() => void runImport()} big />
       <Muted>Or copy whole folders in from a computer: connect this iPhone, open Finder on a Mac or the Apple Devices app on Windows, choose Files, and drop your music onto Cratebox. Folders stay as you made them.</Muted>
       <Muted>Music in the Apple Music app can't be opened by other apps; only files you have as files can be added.</Muted>
     </View>

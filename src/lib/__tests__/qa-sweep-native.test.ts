@@ -459,3 +459,14 @@ test('43bt: the song saved as in the folder is matched first, so the old recordi
   expect(mockStore.tracks.filter(t => !t.unavailable)).toEqual([expect.objectContaining({ id: 'old', rating: 5 })]);
   expect(mockStore.tracks.find(t => t.id === 'here')).toMatchObject({ unavailable: true });
 });
+
+test('43hk: giving up before Files answers discards its temporary copy', async () => {
+  mockFs.set('Inbox/late.mp3', { size: 7, mtime: 1 });
+  mockPicked.push('Inbox/late.mp3');
+  let cancelled = false;
+  const pending = importFromFiles(() => cancelled);
+  cancelled = true;
+  expect(await pending).toMatchObject({ added: 0 });
+  expect(mockFs.has('Music/late.mp3')).toBe(false);
+  expect(mockFs.has('Inbox/late.mp3')).toBe(false);
+});

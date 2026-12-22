@@ -17,7 +17,7 @@ const mockIap = {
   requestPurchase: jest.fn(async () => undefined),
 };
 jest.mock('expo-iap', () => mockIap);
-jest.mock('react-native', () => ({ AppState: { addEventListener: jest.fn() } }));
+jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn() } }));
 jest.mock('expo-secure-store', () => ({
   getItemAsync: async () => { if (mockKeychain.readHold) await mockKeychain.readHold; if (mockKeychain.refuseReads) throw new Error('keychain locked'); return mockKeychain.value; },
   setItemAsync: async (_k: string, v: string) => {
@@ -303,17 +303,20 @@ test('43dj: failure from an older check cannot mark a newer successful check uns
   expect(mockIap.getAvailablePurchases).toHaveBeenCalledTimes(calls);
 });
 
-test('43dq: an old purchase-sheet answer is checked again after a newer revocation', async () => {
+test('43hu: a late purchase unlocks immediately and a matching refund in history takes it back', async () => {
   mockIap.fetchProducts.mockResolvedValueOnce([{ id: SKU_, displayPrice: '4.99' }]);
   const p = load();
   await p.startPro();
   await p.buy();
   await p.refresh();
   const onBought = (mockIap.purchaseUpdatedListener.mock.calls[0] as unknown as [(x: unknown) => Promise<void>])[0];
-  await onBought(owned[0]);
+  mockIap.getAvailablePurchases.mockResolvedValueOnce([{ ...owned[0], id: 'old', revocationDateIOS: 1 }]);
+  const notice = onBought({ ...owned[0], id: 'old' });
+  expect(p.isPro()).toBe(true);
+  await notice;
   expect(p.isPro()).toBe(false);
   expect(p._state().busy).toBe(false);
-  expect(mockIap.finishTransaction).not.toHaveBeenCalled();
+  expect(mockIap.getAvailablePurchases).toHaveBeenLastCalledWith({ onlyIncludeActiveItemsIOS: false });
 });
 
 test('41b: a real purchase event still unlocks when its recheck cannot reach the store', async () => {

@@ -18,11 +18,14 @@ test('a restore keeps the damaged rows and an incomplete export still requires p
   const notice = await renderHook(() => useNotices());
   expect(libraryDamaged()).toBe(2);
   expect(notice.result.current.problem).toBe(2);
-  expect(await saveBackupFile()).toBe('damaged');
+  expect(await saveBackupFile()).toBe('unreadable');
   expect(mockShared).toEqual([]);
   await act(() => { replaceLibrary({ tracks: [], playlists: [], smart: [] }); });
   expect(libraryDamaged()).toBe(2);
   expect(notice.result.current.problem).toBe(2);
+  expect(await saveBackupFile(new Date(), true)).toBe('unreadable');
+  expect(mockShared).toEqual([]);
+  await act(() => { replaceLibrary({ tracks: [], playlists: [{ id: 'a', name: 'Road', items: [], createdAt: 1, updatedAt: 1 }], smart: [] }); });
   expect(await saveBackupFile()).toBe('damaged');
   expect(await saveBackupFile(new Date(), true)).toBe('shared');
   expect(mockShared).toHaveLength(1);

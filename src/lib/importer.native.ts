@@ -5,6 +5,7 @@
 // - "Open in Cratebox" from another app: iOS puts the file in Documents/Inbox; it is moved into the music folder.
 // The scan only reads tags for new or changed files, so a library of thousands opens in a moment.
 import { useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { Directory, File } from 'expo-file-system';
 
 import { freeName, kindOf, safeName } from './formats';
@@ -321,7 +322,7 @@ const AUDIO_TYPES = ['public.audio', 'public.mp3', 'public.mpeg-4-audio', 'com.a
  * The Files app picker. Picked songs are copied into Cratebox's own folder (the original stays where it was), then
  * scanned. Returns how many were added and, in plain words, any that weren't and why.
  */
-let importing: Promise<unknown> = Promise.resolve();
+let importId = 0;
 /**
  * `added`: files copied in. `files`: where they went. `listed`: how many of them the library shows now (a scan can be
  * 'ok' and still leave a copy out, one that couldn't be read yet). `outcome`: whether the scan itself finished.
@@ -329,20 +330,25 @@ let importing: Promise<unknown> = Promise.resolve();
 export type ImportResult = { added: number; files: string[]; listed: number; skipped: string[]; outcome: ScanOutcome };
 /** How many of these files the library lists right now: each copied file counts only once it is really there. */
 export const listedCount = (files: readonly string[]) => { const have = new Set(getData().tracks.map(t => t.file)); return files.filter(f => have.has(f)).length; };
-export async function importFromFiles(): Promise<ImportResult> {
+export async function importFromFiles(cancelled = () => false): Promise<ImportResult> {
   const picked = await File.pickFileAsync({ multipleFiles: true, mimeTypes: AUDIO_TYPES });
   if (picked.canceled || !picked.result) return { added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' };
-  // One import at a time: they share the hidden folder and the names they pick, so a second waits for the first.
-  const run = importing.then(() => copyIn(picked.result!));
-  importing = run.catch(() => undefined);
-  return run;
+  try {
+    if (cancelled()) return { added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' };
+    return await copyIn(picked.result, cancelled);
+  } finally {
+    // iOS opens the picker asCopy. Android can return the original document.
+    if (Platform.OS === 'ios') for (const f of picked.result) {
+      try { if (f.exists) f.delete(); } catch (e) { console.warn('picker cleanup', e); }
+    }
+  }
 }
 
-async function copyIn(result: File[]): Promise<ImportResult> {
+async function copyIn(result: File[], cancelled: () => boolean): Promise<ImportResult> {
   // Each copy goes into a hidden folder the scan never reads and is moved into place only once complete, so a
   // half-copied song is never listed, and a copy that fails (a full phone) is reported, not counted.
-  const incoming = new Directory(music(), '.incoming');
-  try { if (incoming.exists) incoming.delete(); } catch { /* leftovers from a closed app; the copy below still works */ }
+  // A cancelled iCloud copy can finish after the next import has started.
+  const incoming = new Directory(music(), '.incoming', String(++importId));
   incoming.create({ intermediates: true, idempotent: true });
   const taken = music().list().map(i => i.name);
   const skipped: string[] = [];
@@ -350,11 +356,13 @@ async function copyIn(result: File[]): Promise<ImportResult> {
   let added = 0;
   try {
     for (const f of result) {
+      if (cancelled()) break;
       if (kindOf(f.name) === 'not-audio') { skipped.push(`${f.name}: not an audio file`); continue; }
       const name = freeName(safeName(f.name), taken);
       const part = new File(incoming, name);
       try {
         await f.copy(part);
+        if (cancelled()) break;
         await part.move(new File(music(), name));
         taken.push(name);
         files.push(name);
@@ -369,7 +377,7 @@ async function copyIn(result: File[]): Promise<ImportResult> {
     try { incoming.delete(); } catch { /* cleared at the next import */ }
   }
   // A copied file the library couldn't take in is not "added": the screen says so and offers to try again.
-  const outcome = await scan();
+  const outcome = cancelled() && !added ? 'ok' : await scan();
   return { added, files, listed: listedCount(files), skipped, outcome };
 }
 
