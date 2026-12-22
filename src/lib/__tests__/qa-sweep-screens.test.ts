@@ -135,3 +135,8 @@ test('M7: the shuffle promise holds when every song of a list is kept out of shu
   expect(line).not.toMatch(/no artist twice|any song can be kept out/);
   expect(line).toMatch(/unless a list has nothing else/);
 });
+
+test('43hs: the partial backup warning gives the number before asking permission', () => {
+  const page = readFileSync(join(__dirname, '../../app/settings.tsx'), 'utf8');
+  expect(page).toMatch(/confirm\('Part of your library is damaged', .*plural\(libraryDamaged\(\)/);
+});

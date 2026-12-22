@@ -450,3 +450,44 @@ test('43hu: synced account change and refund notice end protection', async () =>
   await update({ ...paid, revocationDateIOS: 1 });
   expect(p.isPro()).toBe(false);
 });
+
+test('43hm: a Restore taking over from Buy cannot clear a newer Ask to Buy wait', async () => {
+  const p = await ready();
+  const sheet = hold<undefined>();
+  const sync = hold<undefined>();
+  mockIap.requestPurchase.mockReturnValueOnce(sheet.promise.then(() => { throw new Error(); }));
+  mockIap.restorePurchases.mockReturnValueOnce(sync.promise);
+  const buy = p.buy();
+  await wait(1);
+  const restore = p.restore();
+  await wait(1);
+  storeError('network');
+  sheet.release(undefined);
+  await buy;
+  expect(p._state()).toMatchObject({ busy: true, error: null });
+  await update({ ...paid, purchaseState: 'pending' });
+  expect(p._state()).toMatchObject({ busy: true, status: 'waiting' });
+  sync.release(undefined);
+  await restore;
+  expect(p._state()).toMatchObject({ busy: false, status: 'waiting' });
+});
+
+test('43hu: a Restore started before the purchase cannot treat it as another account', async () => {
+  const p = await ready();
+  const sync = hold<undefined>();
+  mockIap.restorePurchases.mockReturnValueOnce(sync.promise);
+  const restore = p.restore();
+  await update(paid);
+  sync.release(undefined);
+  expect(await restore).toBe('restored');
+  expect(p.isPro()).toBe(true);
+});
+
+test('43hm: a duplicate listener error after a rejected Buy cannot free a retry', async () => {
+  const p = await ready();
+  mockIap.requestPurchase.mockRejectedValueOnce({ code: 'cancelled' });
+  await p.buy();
+  await p.buy();
+  storeError('cancelled');
+  expect(p._state().busy).toBe(true);
+});
