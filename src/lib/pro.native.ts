@@ -253,8 +253,7 @@ function listen(kit: typeof IAP): boolean {
       if (p.productId !== SKU) return;
       if (p.purchaseState === 'pending') return waiting();
       if (!live(p)) {
-        if (reported && reported.id !== p.id) return;
-        reported = null;
+        if (reported?.id === p.id) reported = null;
         lastNotice = ++question;
         return refresh(); // Apple says what is owned now: another purchase may still stand
       }
