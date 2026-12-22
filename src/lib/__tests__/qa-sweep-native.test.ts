@@ -12,6 +12,7 @@ jest.mock('expo-file-system', () => {
   class File {
     path: string;
     constructor(...parts: unknown[]) { this.path = join(parts); }
+    get uri() { return this.path; }
     get name() { return this.path.slice(this.path.lastIndexOf('/') + 1); }
     get exists() { return mockFs.has(this.path); }
     get size() { return mockFs.get(this.path)?.size ?? 0; }
@@ -49,7 +50,8 @@ jest.mock('expo-file-system', () => {
       return [...out.values()];
     }
   }
-  return { File, Directory };
+  // Files hands its copies over in the app's own temporary folder, here "Inbox".
+  return { File, Directory, Paths: { cache: { uri: 'Inbox' }, document: { parentDirectory: { uri: 'Home' } } } };
 });
 jest.mock('../paths.native', () => {
   const { Directory } = jest.requireMock('expo-file-system');
@@ -343,6 +345,7 @@ test('H11: a copied song the library could not take in is not reported as added'
   const r = await importFromFiles();
   expect(r).toMatchObject({ added: 1, outcome: 'failed' });
   expect(mockFs.has('Music/new.mp3')).toBe(true);
+  expect(mockFs.has('Elsewhere/new.mp3')).toBe(true); // the person's own file, not a copy of ours: never deleted
 });
 
 test('re-read H11: a scan that finished but left the copy out (it could not be read yet) does not count it as listed', async () => {
