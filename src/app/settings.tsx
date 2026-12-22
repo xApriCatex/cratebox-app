@@ -14,6 +14,7 @@ import { NEEDS_PRO } from '@/lib/pro-common';
 import { pickText } from '@/lib/share';
 import { getData, needsPaid, replaceLibrary, setFlash, setSetting, useData } from '@/lib/store';
 import { shownTheme, THEME_NAMES } from '@/theme';
+import { errorWords } from '@/lib/error-words';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -37,7 +38,7 @@ export default function Settings() {
       }
       if (r === 'pro') { notify('Cratebox Pro', NEEDS_PRO.backup); router.push('/pro'); }
       else if (r === 'unreadable') notify("Couldn't save the backup", 'Your saved library could not be read just now, so a backup would come out empty. Nothing was saved. Close Cratebox fully and open it again, then save the backup.');
-    } catch (e) { notify("Couldn't save the backup", (e as Error).message); }
+    } catch (e) { notify("Couldn't save the backup", errorWords(e)); }
   };
 
   // Restoring is free, so a backup made with Pro still comes back after a reinstall before Pro is restored.
@@ -55,7 +56,7 @@ export default function Settings() {
         r.adjusted ? `${plural(r.adjusted, 'song', 'songs')} had a play count, rating or date in the backup that couldn't be right; ${r.adjusted === 1 ? 'that number was' : 'those numbers were'} left out or kept in range.` : '',
       ];
       notify('Restored', parts.filter(Boolean).join(' '));
-    } catch (e) { notify("Couldn't restore", (e as Error).message); }
+    } catch (e) { notify("Couldn't restore", errorWords(e)); }
   };
 
   const rebuild = async () => {
@@ -65,7 +66,7 @@ export default function Settings() {
       else if (outcome === 'unreadable') notify("Couldn't check the library", 'Your saved library could not be read, so nothing was changed. Close Cratebox fully and open it again.');
       else notify("Couldn't check the library", "Cratebox couldn't look through its music folder. Try again in a moment.");
     }
-    catch (e) { notify("Couldn't check the library", (e as Error).message); }
+    catch (e) { notify("Couldn't check the library", errorWords(e)); }
   };
 
   return (

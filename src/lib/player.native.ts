@@ -12,6 +12,7 @@ import * as Q from './queue';
 import { getData, onChange, recordPlay, recordSkip, savePosition, saveQueue, SAVE_FAILED, setFlash, setSetting } from './store';
 import { countsAsPlay, countsAsSkip, syncOps, type Op } from './sync';
 import { maybeAskForRating } from './rate';
+import { errorWords } from './error-words';
 
 // ---- what the screens show ----
 /** `failed`: the playing song wouldn't load (a damaged file, or a format the phone can't play): Now offers Try again / Skip. */
@@ -265,7 +266,7 @@ function apply(next: Q.Queue, play?: boolean): boolean {
   const prev = queue();
   try { saveQueue(next, Q.current(next) !== Q.current(prev)); } catch (e) {
     console.warn('queue save', e);
-    setFlash(e instanceof Error && e.message ? e.message : SAVE_FAILED);
+    setFlash(errorWords(e, SAVE_FAILED));
     return false;
   }
   sync(next, prev);

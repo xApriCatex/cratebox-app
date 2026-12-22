@@ -14,6 +14,7 @@ import { covers, music } from './paths.native';
 import { coverName, freshen, identity, reconcile, sameSong, wanted, type Found } from './scan';
 import { applyScan, getData, getSavedData, libraryDamaged, libraryUnreadable, savedLibraryVersion, savingBlocked } from './store';
 import { readTags } from './tags';
+import { errorWords } from './error-words';
 
 // ---- progress the screens can show ("Adding songs: 120 of 400") ----
 /** `checked`: the first look at the folder since launch has finished, so a song missing now is really gone. */
@@ -249,7 +250,7 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
       r.gone.filter(k => stillCurrent(k.id, now)).map(k => k.id));
   } catch (e) {
     console.warn('scan save', e);
-    setProgress({ busy: false, error: e instanceof Error ? e.message : 'Some songs could not be added. Try again.' });
+    setProgress({ busy: false, error: errorWords(e, 'Some songs could not be added. Try again.') });
     return 'failed';
   }
   if (!toRead.length) { setProgress({ busy: false, error: null }); return 'ok'; }
@@ -288,7 +289,7 @@ async function scanOnce(fresh: boolean): Promise<ScanOutcome> {
     return 'ok';
   } catch (e) {
     console.warn('scan', e);
-    setProgress({ busy: false, error: e instanceof Error ? e.message : 'Some songs could not be added. Try again.' });
+    setProgress({ busy: false, error: errorWords(e, 'Some songs could not be added. Try again.') });
     return 'failed';
   }
 }

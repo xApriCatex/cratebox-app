@@ -5,8 +5,9 @@ import type * as IAP from 'expo-iap';
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
-import { CHECK_FAILED, NO_STORE, type ProState, type RestoreResult, SKU, STORE_MISSING, WAITING } from './pro-common';
+import { BUY_FAILED, CHECK_FAILED, NO_STORE, type ProState, type RestoreResult, SKU, STORE_MISSING, WAITING } from './pro-common';
 import { recall, recallMissedACopy, remember } from './secret';
+import { purchaseWords } from './error-words';
 
 export { FREE_FOREVER, NEEDS_PRO, PRO_FEATURES, type ProState, type RestoreResult, SKU } from './pro-common';
 
@@ -247,7 +248,7 @@ function listen(kit: typeof IAP): boolean {
     kit.purchaseErrorListener(e => {
       if (isPending(e.code)) return waiting();
       purchaseOpenedAt = undefined;
-      set({ busy: false, error: e.code === kit.ErrorCode.UserCancelled ? null : e.message || NO_STORE });
+      set({ busy: false, error: e.code === kit.ErrorCode.UserCancelled ? null : purchaseWords(e, NO_STORE, BUY_FAILED) });
     });
   } catch {
     try {
@@ -345,7 +346,7 @@ export async function buy() {
     if (isPending(err?.code)) return waiting();
     purchaseOpenedAt = undefined;
     if (state.status !== 'owned') {
-      set({ busy: false, error: err?.code === iap.ErrorCode.UserCancelled ? null : err?.message || NO_STORE });
+      set({ busy: false, error: err?.code === iap.ErrorCode.UserCancelled ? null : purchaseWords(err, NO_STORE, BUY_FAILED) });
     }
   }
 }

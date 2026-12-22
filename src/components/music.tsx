@@ -14,6 +14,7 @@ import { albums, artistOf, fmtTime, folderOf, formatOf, type Track, UNKNOWN_ALBU
 import * as P from '@/lib/player';
 import { createPlaylist, getData, setFlash, setNoShuffle, setRating, useData } from '@/lib/store';
 import { F, NUM, S, themed, useC } from '@/theme';
+import { errorWords } from '@/lib/error-words';
 
 // ---- icons: SF Symbols on the iPhone, plain glyphs in the browser preview ----
 const GLYPH: Record<string, string> = {
@@ -125,7 +126,7 @@ async function deleteSong(t: Track) {
       return;
     }
     setFlash(outcome === 'ok' ? `Deleted ${t.title}` : `Deleted the file of ${t.title}. The library will catch up at the next check.`);
-  } catch (e) { setFlash(`Couldn't delete ${t.title}: ${(e as Error).message}`); }
+  } catch (e) { setFlash(`Couldn't delete ${t.title}: ${errorWords(e)}`); }
 }
 
 /** The Import button: the Files picker, then one line saying what came in. */
@@ -151,7 +152,7 @@ export async function runImport() {
       }
       setFlash(`${r.added ? `Added ${n}.` : ''}${why}`.trim());
     }
-  } catch (e) { setFlash(`Couldn't import: ${(e as Error).message}`); }
+  } catch (e) { setFlash(`Couldn't import: ${errorWords(e)}`); }
 }
 
 /** Asks for a name and makes a playlist; `then` gets its id. */
