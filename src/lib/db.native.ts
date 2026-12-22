@@ -3,7 +3,7 @@
 import * as SQLite from 'expo-sqlite';
 
 import type { Smart, Track } from './library';
-import { checkData, type Data, DEFAULT_SETTINGS, isPlaylist, isSmart, isTrack, newId, type Playlist } from './model';
+import { checkData, type Data, DEFAULT_SETTINGS, hasSongData, isPlaylist, isSmart, isTrack, newId, type Playlist } from './model';
 import { dirUri, support } from './paths.native';
 
 // Opened on the first read, not when this file loads: an open or upgrade that fails reaches the store's guarded read,
@@ -57,10 +57,11 @@ const PUT_TRACK = `INSERT INTO track (${TRACK_COLS.map(c => c[1]).join(', ')}) V
 function trackFrom(r: Record<string, unknown>): unknown {
   const t: Record<string, unknown> = {};
   for (const [k, c] of TRACK_COLS) t[k] = r[c];
+  if (![r.playable, r.tags_ok, r.no_shuffle].every(v => v === 0 || v === 1 || typeof v === 'boolean')) return null;
   t.playable = r.playable === 1 || r.playable === true;
   t.tagsOk = r.tags_ok !== 0 && r.tags_ok !== false;
   t.mtime = r.mtime ?? null;
-  t.skips = typeof r.skips === 'number' ? r.skips : 0;
+  t.skips = r.skips;
   t.lastSkipped = r.last_skipped ?? null;
   t.noShuffle = r.no_shuffle === 1 || r.no_shuffle === true;
   return t;
@@ -100,6 +101,8 @@ export function checkWritable() {
 type Damage = { raw: string; file?: string; size?: number } | { archived: string };
 let damage = new Map<string, Damage>();
 export const loadProblem = () => damage.size;
+/** Of those, the ones still in their place: a row already set aside was told about once, not at every start (43ec). */
+export const unreadRows = () => [...damage.values()].filter(r => 'raw' in r).length;
 const rowKey = (table: string, id: string) => JSON.stringify([table, id]);
 
 export function loadAll(): Data {
@@ -135,12 +138,16 @@ export function loadAll(): Data {
   for (const r of rows) if (!isTrack(trackFrom(r))) {
     bad.set(rowKey('track', String(r.id)), { raw: JSON.stringify(r), file: r.file as string, size: r.size as number });
   }
-  // Archive names carry the row key until genuine new data replaces the stand-in.
-  for (const { id } of d.getAllSync<{ id: string }>("SELECT id FROM set_aside WHERE id LIKE 'missing:%'")) {
-    const key = id.slice(id.indexOf(':', 8) + 1);
+  const { data } = checkData({ tracks: [...rows.map(trackFrom), ...unavailable], playlists, smart, settings });
+  // Earlier versions used the song id alone for a rescan's archive.
+  const archives = d.getAllSync<{ id: string }>("SELECT id FROM set_aside WHERE id NOT LIKE 'saved:%'");
+  const empty = archives.length ? new Set(data.tracks.filter(t => !hasSongData(t)).map(t => t.id)) : null;
+  for (const { id } of archives) {
+    const legacy = !id.startsWith('missing:');
+    if (legacy && !empty?.has(id)) continue;
+    const key = legacy ? rowKey('track', id) : id.slice(id.indexOf(':', 8) + 1);
     if (!bad.has(key)) bad.set(key, { archived: id });
   }
-  const { data } = checkData({ tracks: [...rows.map(trackFrom), ...unavailable], playlists, smart, settings });
   damage = bad;
   return data;
 }
@@ -156,7 +163,7 @@ function preserve(table: string, id: string, empty = false) {
     d.runSync('INSERT INTO set_aside (id, json) VALUES (?, ?)', name, row.raw);
     if (empty) damage.set(key, { archived: name });
   } else if (!empty) {
-    d.runSync('UPDATE set_aside SET id = ? WHERE id = ?', 'saved:' + row.archived.slice(8), row.archived);
+    d.runSync('UPDATE set_aside SET id = ? WHERE id = ?', 'saved:' + newId() + ':' + key, row.archived);
   }
   if (!empty) damage.delete(key);
 }
@@ -171,7 +178,7 @@ export const damagedId = (t: Pick<Track, 'file' | 'size'>): string | undefined =
 
 function preserveSong(t: Track) {
   if (!damage.size) return;
-  const empty = !(t.plays || t.rating || t.lastPlayed || t.skips || t.lastSkipped || t.noShuffle);
+  const empty = !hasSongData(t);
   for (const [key, row] of damage) {
     if (!('raw' in row) || row.file !== t.file) continue;
     const id = JSON.parse(key)[1];

@@ -38,7 +38,9 @@ export default function Settings() {
         r = await saveBackupFile(new Date(), true);
       }
       if (r === 'pro') { notify('Cratebox Pro', NEEDS_PRO.backup); router.push('/pro'); }
-      else if (r === 'unreadable') notify("Couldn't save the backup", 'Your saved library could not be read just now, so a backup would come out empty. Nothing was saved. Close Cratebox fully and open it again, then save the backup.');
+      else if (r === 'unreadable') notify("Couldn't save the backup", libraryDamaged()
+        ? `Cratebox couldn't read ${plural(libraryDamaged(), 'saved item', 'saved items')}, so there was nothing to back up.`
+        : 'Your saved library could not be read just now, so a backup would come out empty. Nothing was saved. Close Cratebox fully and open it again, then save the backup.');
     } catch (e) { notify("Couldn't save the backup", errorWords(e)); }
   };
 

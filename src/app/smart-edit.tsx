@@ -106,7 +106,7 @@ export default function SmartEdit() {
     <>
       <Stack.Screen options={{ title: old ? 'Edit smart playlist' : 'New smart playlist' }} />
       <ScrollView style={st.screen} contentContainerStyle={st.body} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">
-        <Field value={name} onChangeText={v => { touched.current = true; setName(v); }} placeholder="Name" accessibilityLabel="Name" maxLength={80} />
+        <Field value={name} onChangeText={v => { touched.current = true; setName(v); }} placeholder="Name (required)" accessibilityLabel="Name (required)" maxLength={80} />
         {!old && !rules.length ? (
           <View style={{ gap: 6 }}>
             <Muted>Start from one of these, or add your own rules below.</Muted>

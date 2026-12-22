@@ -51,7 +51,7 @@ export function retryRead(): boolean {
   justRecovered = readFailed;
   readFailed = false;
   damaged = db.loadProblem();
-  setNotice({ readFailed: false, problem: damaged });
+  setNotice({ readFailed: false, problem: db.unreadRows() });
   commit(next);
   return true;
 }
@@ -95,7 +95,7 @@ export const libraryUnreadable = () => readFailed;
 export const libraryDamaged = () => (readFailed ? 0 : damaged);
 
 type Notice = { flash: { text: string; at: number } | null; problem: number; readFailed: boolean; saveFailed: boolean };
-let notice: Notice = { flash: null, problem: readFailed ? 0 : db.loadProblem(), readFailed, saveFailed: false };
+let notice: Notice = { flash: null, problem: readFailed ? 0 : db.unreadRows(), readFailed, saveFailed: false };
 function setNotice(n: Partial<Notice>) { notice = { ...notice, ...n }; }
 export const useNotices = (): Notice => useSyncExternalStore(subscribe, () => notice, () => notice);
 export const savingBlocked = () => notice.readFailed || notice.saveFailed;

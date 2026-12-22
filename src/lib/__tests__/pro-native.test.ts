@@ -616,3 +616,15 @@ test('Codex re-read: Restore does not say "none found" when a newer check is sti
   await new Promise(res => setTimeout(res, 0));
   expect(p.isPro()).toBe(true);
 });
+
+test('43hm: a failed refund save outranks the stale purchase when startup reads it later', async () => {
+  mockKeychain.value = '1@4';
+  mockKeychain.refuseWrites = true;
+  mockFileRefuse.on = true;
+  const p = load();
+  expect(await p.restore()).toBe('none');
+  await p._saved();
+  mockIap.getAvailablePurchases.mockRejectedValueOnce(new Error('offline'));
+  await p.startPro();
+  expect(p.isPro()).toBe(false);
+});

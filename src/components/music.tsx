@@ -131,7 +131,8 @@ async function deleteSong(t: Track) {
 
 // All entry points share the same cancellable wait. An abandoned picker can
 // still answer, but its result and errors belong only to the original tap.
-let filesWait: { kind: 'music' | 'backup' } | null = null;
+let filesWait: { kind: 'music' | 'backup'; since: number } | null = null;
+const DOUBLE_TAP_MS = 1500; // the second half of a double tap is not "stop waiting" (43ce)
 const filesListeners = new Set<() => void>();
 function subscribeFiles(fn: () => void) {
   filesListeners.add(fn);
@@ -143,8 +144,8 @@ function showWait(next: typeof filesWait) {
   filesListeners.forEach(fn => fn());
 }
 export async function withFiles(kind: 'music' | 'backup', work: (cancelled: () => boolean) => Promise<void>) {
-  if (filesWait) { showWait(null); return; }
-  const token = { kind };
+  if (filesWait) { if (Date.now() - filesWait.since > DOUBLE_TAP_MS) showWait(null); return; }
+  const token = { kind, since: Date.now() };
   showWait(token);
   try { await work(() => filesWait !== token); }
   finally { if (filesWait === token) showWait(null); }

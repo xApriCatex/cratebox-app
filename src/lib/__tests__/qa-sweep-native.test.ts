@@ -25,7 +25,7 @@ jest.mock('expo-file-system', () => {
       mockFs.set(to.path, v);
       this.path = to.path;
     }
-    async copy(to: File) { mockFs.set(to.path, { ...mockFs.get(this.path)! }); }
+    async copy(to: File) { if (mockInbox.hold) await mockInbox.hold; mockFs.set(to.path, { ...mockFs.get(this.path)! }); }
     async write() {}
     async digest() { const v = mockFs.get(this.path); if (!v) throw new Error('no such file'); return `md5:${v.body ?? v.size}`; }
     static async pickFileAsync() { return { canceled: false, result: mockPicked.map(p => new File(p)) }; }
@@ -469,4 +469,24 @@ test('43hk: giving up before Files answers discards its temporary copy', async (
   expect(await pending).toMatchObject({ added: 0 });
   expect(mockFs.has('Music/late.mp3')).toBe(false);
   expect(mockFs.has('Inbox/late.mp3')).toBe(false);
+});
+
+test('43hk: a cancelled cloud copy cannot publish over a retry', async () => {
+  mockFs.set('Inbox/slow.mp3', { size: 7, mtime: 1 });
+  mockPicked.push('Inbox/slow.mp3');
+  let release!: () => void;
+  mockInbox.hold = new Promise<void>(resolve => { release = resolve; });
+  let cancelled = false;
+  const slow = importFromFiles(() => cancelled);
+  await Promise.resolve();
+  cancelled = true;
+  mockInbox.hold = null;
+  mockPicked.length = 0;
+  mockPicked.push('Inbox/retry.mp3');
+  mockFs.set('Inbox/retry.mp3', { size: 9, mtime: 1 });
+  expect(await importFromFiles()).toMatchObject({ added: 1 });
+  release();
+  expect(await slow).toMatchObject({ added: 0 });
+  expect(mockFs.has('Music/retry.mp3')).toBe(true);
+  expect([...mockFs.keys()].some(k => k.endsWith('slow.mp3'))).toBe(false);
 });

@@ -259,3 +259,18 @@ it('43hn: separate damaged settings are kept verbatim before replacement', () =>
   expect(db.prepare("SELECT COUNT(DISTINCT id) AS n FROM set_aside WHERE json IN ('{broken', 'false')").get()).toEqual({ n: 2 });
   db.close();
 });
+
+it('43hn: a damaged skip count is not silently converted to a healthy zero', () => {
+  seeded();
+  block("UPDATE track SET skips = 'broken' WHERE id = 'a'");
+  expect(launch().libraryDamaged()).toBe(1);
+});
+
+it('43hn: an older rescan stand-in stays missing until the listener rates the song', () => {
+  seeded();
+  block("INSERT INTO set_aside VALUES ('b', '{\"id\":\"b\",\"plays\":\"x\"}')");
+  const s = launch();
+  expect(s.libraryDamaged()).toBe(1);
+  s.setRating('b', 3);
+  expect(launch().libraryDamaged()).toBe(0);
+});

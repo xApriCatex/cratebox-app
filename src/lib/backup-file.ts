@@ -2,7 +2,8 @@
 // Pro is owned, the saved library was really read (an unreadable one would save as an empty-looking backup that could
 // later replace a good one), and Pro is still owned right before the share sheet opens (a refund can land while the
 // file is being written).
-import { hasSongData, makeBackup, restoreBackup } from './backup';
+import { makeBackup, restoreBackup } from './backup';
+import { hasSongData } from './model';
 import { isPro } from './pro';
 import { shareText } from './share';
 import { getSavedData, libraryDamaged, libraryUnreadable } from './store';

@@ -140,3 +140,9 @@ test('43hs: the partial backup warning gives the number before asking permission
   const page = readFileSync(join(__dirname, '../../app/settings.tsx'), 'utf8');
   expect(page).toMatch(/confirm\('Part of your library is damaged', .*plural\(libraryDamaged\(\)/);
 });
+
+test('43hs: the smart playlist form distinguishes the required name from an optional limit', () => {
+  const page = readFileSync(join(__dirname, '../../app/smart-edit.tsx'), 'utf8');
+  expect(page.includes('placeholder="Name (required)"')).toBe(true);
+  expect(page.includes('placeholder="No limit"')).toBe(true);
+});

@@ -38,7 +38,7 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
         <IconButton name={waiting ? 'xmark' : 'plus'} label={waiting ? 'Stop waiting for Files' : 'Import music from Files'} onPress={() => void runImport()} color={c.accent} />
         <IconButton name="gearshape" label="Settings" onPress={() => router.push('/settings')} color={c.accent} />
       </View>
-      {waiting ? <Muted accessibilityLiveRegion="polite">Waiting for Files… Tap × to stop waiting.</Muted> : null}
+      {waiting ? <Muted accessibilityLiveRegion="polite">Tap × to stop waiting for Files.</Muted> : null}
       {scan.busy ? <Muted accessibilityLiveRegion="polite">Reading your music… {scan.total ? `${scan.done} of ${scan.total}` : ''}</Muted> : null}
       {scan.error && !scan.inboxStalled ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
       {tracks.length ? (

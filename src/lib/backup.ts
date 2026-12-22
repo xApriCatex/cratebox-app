@@ -4,7 +4,7 @@
 // Version 2 adds skips, "Don't play in shuffle" and smart rules that point at other lists (written as "p:3" for the
 // fourth playlist in the file, "s:0" for the first smart playlist, since ids differ from phone to phone).
 import { artistOf, type Rule, type Smart, sortKey, type Track } from './library';
-import { type Data, isSmart, newId, type Playlist } from './model';
+import { type Data, hasSongData, isSmart, newId, type Playlist } from './model';
 import { AppError } from './error-words';
 
 export const BACKUP_KIND = 'cratebox-library';
@@ -20,8 +20,6 @@ type Backup = { kind: typeof BACKUP_KIND; version: 1 | 2; savedAt: number; songs
 /** A song is found again by its place in the music folder, or failing that by its title, artist, album and length. */
 const looseKey = (s: { title: string; artist: string; album: string | null; duration: number | null }) =>
   `${sortKey(s.title)}|${sortKey(s.artist)}|${sortKey(s.album)}|${Math.round(s.duration ?? -1)}`;
-
-export const hasSongData = (t: Track) => !!(t.plays || t.rating || t.lastPlayed || t.skips || t.lastSkipped || t.noShuffle);
 
 export function makeBackup(d: Pick<Data, 'tracks' | 'playlists' | 'smart'>, now = Date.now()): string {
   const songs: Song[] = [];

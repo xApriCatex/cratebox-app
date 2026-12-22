@@ -33,6 +33,9 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 const optStr = (v: unknown) => v === null || str(v);
 const optNum = (v: unknown) => v === null || num(v);
 
+/** A rescan can recreate file details, but only a listener or a restore can supply these choices. */
+export const hasSongData = (t: Track) => !!(t.plays || t.rating || t.lastPlayed || t.skips || t.lastSkipped || t.noShuffle);
+
 export function isTrack(t: unknown): t is Track {
   const x = t as Track;
   return !!x && str(x.id) && str(x.file) && !!x.file && num(x.size) && str(x.title) && optStr(x.artist) && optStr(x.albumArtist)

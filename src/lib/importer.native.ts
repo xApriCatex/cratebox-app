@@ -5,8 +5,7 @@
 // - "Open in Cratebox" from another app: iOS puts the file in Documents/Inbox; it is moved into the music folder.
 // The scan only reads tags for new or changed files, so a library of thousands opens in a moment.
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
-import { Directory, File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { freeName, kindOf, safeName } from './formats';
 import type { Track } from './library';
@@ -322,7 +321,7 @@ const AUDIO_TYPES = ['public.audio', 'public.mp3', 'public.mpeg-4-audio', 'com.a
  * The Files app picker. Picked songs are copied into Cratebox's own folder (the original stays where it was), then
  * scanned. Returns how many were added and, in plain words, any that weren't and why.
  */
-let importId = 0;
+let clearedStaging = false;
 /**
  * `added`: files copied in. `files`: where they went. `listed`: how many of them the library shows now (a scan can be
  * 'ok' and still leave a copy out, one that couldn't be read yet). `outcome`: whether the scan itself finished.
@@ -337,9 +336,10 @@ export async function importFromFiles(cancelled = () => false): Promise<ImportRe
     if (cancelled()) return { added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' };
     return await copyIn(picked.result, cancelled);
   } finally {
-    // iOS opens the picker asCopy. Android can return the original document.
-    if (Platform.OS === 'ios') for (const f of picked.result) {
-      try { if (f.exists) f.delete(); } catch (e) { console.warn('picker cleanup', e); }
+    // The picker hands over copies in the app's own temporary folders. Anything anywhere else is somebody's original: never deleted.
+    const own = [dirUri(Paths.cache), dirUri(Paths.document.parentDirectory) + '/tmp'];
+    for (const f of picked.result) {
+      try { if (own.some(root => f.uri.startsWith(root + '/')) && f.exists) f.delete(); } catch (e) { console.warn('picker cleanup', e); }
     }
   }
 }
@@ -348,7 +348,12 @@ async function copyIn(result: File[], cancelled: () => boolean): Promise<ImportR
   // Each copy goes into a hidden folder the scan never reads and is moved into place only once complete, so a
   // half-copied song is never listed, and a copy that fails (a full phone) is reported, not counted.
   // A cancelled iCloud copy can finish after the next import has started.
-  const incoming = new Directory(music(), '.incoming', String(++importId));
+  const staging = new Directory(music(), '.incoming');
+  if (!clearedStaging) {
+    clearedStaging = true;
+    try { if (staging.exists) staging.delete(); } catch { /* a closed app's unfinished copies; a fresh folder below still works */ }
+  }
+  const incoming = new Directory(staging, newId());
   incoming.create({ intermediates: true, idempotent: true });
   const taken = music().list().map(i => i.name);
   const skipped: string[] = [];
