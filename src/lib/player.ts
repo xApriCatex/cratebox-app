@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { isPro, NEEDS_PRO } from './pro';
 import * as Q from './queue';
 import { getData, setFlash, setSetting } from './store';
+import { AppError } from './error-words';
 
 export type Now = { id: string | null; playing: boolean; time: number; duration: number; sleepAt: number | 'end' | null; failed: boolean };
 let now: Now = { id: null, playing: false, time: 0, duration: 0, sleepAt: null, failed: false };
@@ -34,7 +35,7 @@ export const previous = () => { const r = Q.previous(queue(), now.time); if (r !
 export const seek = (seconds: number) => setNow({ time: seconds });
 export const setSpeed = (rate: number) => setSetting('speed', rate);
 export function setSleep(after: number | 'end' | null) {
-  if (after !== null && !isPro()) throw new Error(NEEDS_PRO.sleep);
+  if (after !== null && !isPro()) throw new AppError(NEEDS_PRO.sleep);
   setNow({ sleepAt: typeof after === 'number' ? Date.now() + after * 60_000 : after });
 }
 // Opens where the last song was left, like the phone does.

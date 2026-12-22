@@ -12,7 +12,7 @@ import * as Q from './queue';
 import { getData, onChange, recordPlay, recordSkip, savePosition, saveQueue, SAVE_FAILED, setFlash, setSetting } from './store';
 import { countsAsPlay, countsAsSkip, syncOps, type Op } from './sync';
 import { maybeAskForRating } from './rate';
-import { errorWords } from './error-words';
+import { AppError, errorWords } from './error-words';
 
 // ---- what the screens show ----
 /** `failed`: the playing song wouldn't load (a damaged file, or a format the phone can't play): Now offers Try again / Skip. */
@@ -348,7 +348,7 @@ function applySpeed() {
 let sleepTimer: ReturnType<typeof setTimeout> | null = null;
 /** Pro: stop after some minutes, or at the end of this song. Null turns it off. */
 export function setSleep(after: number | 'end' | null) {
-  if (after !== null && !isPro()) throw new Error(NEEDS_PRO.sleep);
+  if (after !== null && !isPro()) throw new AppError(NEEDS_PRO.sleep);
   if (sleepTimer) clearTimeout(sleepTimer);
   sleepTimer = null;
   if (typeof after === 'number') {

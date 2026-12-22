@@ -7,6 +7,7 @@ import { pointsAt, type Smart, type Track } from './library';
 import { blank, type Data, newId, type Playlist, type Settings } from './model';
 import { isPro, NEEDS_PRO } from './pro';
 import { current, dropMissing, EMPTY, type Queue } from './queue';
+import { AppError } from './error-words';
 
 export const SAVE_FAILED = "Couldn't save: there may be no room left on this phone. Nothing was changed. Free up some space and try again.";
 export const READ_FAILED = "Cratebox couldn't open your library, so it isn't saving anything in case that overwrites it. Your music files are safe in the Files app. Close Cratebox fully and open it again.";
@@ -19,8 +20,8 @@ let justRecovered = false;
 let damaged = 0;
 
 function store<T>(step: () => T): T {
-  if (readFailed && !retryRead()) throw new Error(READ_FAILED);
-  if (justRecovered) { justRecovered = false; throw new Error(READ_BACK); }
+  if (readFailed && !retryRead()) throw new AppError(READ_FAILED);
+  if (justRecovered) { justRecovered = false; throw new AppError(READ_BACK); }
   try {
     const result = step();
     setNotice({ saveFailed: false });
@@ -29,7 +30,7 @@ function store<T>(step: () => T): T {
     console.warn('storage', e);
     setNotice({ saveFailed: true });
     listeners.forEach(l => l());
-    throw new Error(SAVE_FAILED);
+    throw new AppError(SAVE_FAILED);
   }
 }
 
@@ -181,7 +182,7 @@ function savePlaylist(p: Playlist) {
 
 export function createPlaylist(name: string, items: string[] = []): Playlist {
   const n = cleanName(name);
-  if (!n) throw new Error('Give the playlist a name.');
+  if (!n) throw new AppError('Give the playlist a name.');
   const now = Date.now();
   // Read at the moment of saving: a song a scan or restore removed meanwhile never becomes a dead entry (43cj).
   const have = new Set(visible.tracks.map(t => t.id));
@@ -190,13 +191,13 @@ export function createPlaylist(name: string, items: string[] = []): Playlist {
 
 function editPlaylist(id: string, f: (p: Playlist) => Partial<Playlist>) {
   const p = data.playlists.find(x => x.id === id);
-  if (!p) throw new Error('That playlist has been deleted.');
+  if (!p) throw new AppError('That playlist has been deleted.');
   return savePlaylist({ ...p, ...f(p), updatedAt: Date.now() });
 }
 
 export function renamePlaylist(id: string, name: string) {
   const n = cleanName(name);
-  if (!n) throw new Error('Give the playlist a name.');
+  if (!n) throw new AppError('Give the playlist a name.');
   return editPlaylist(id, () => ({ name: n }));
 }
 
@@ -205,7 +206,7 @@ export function renamePlaylist(id: string, name: string) {
 export function addToPlaylist(id: string, trackIds: readonly string[]) {
   const have = new Set(getData().tracks.map(t => t.id));
   const ok = trackIds.filter(t => have.has(t));
-  if (!ok.length) throw new Error(trackIds.length === 1 ? 'That song is no longer in your library.' : 'Those songs are no longer in your library.');
+  if (!ok.length) throw new AppError(trackIds.length === 1 ? 'That song is no longer in your library.' : 'Those songs are no longer in your library.');
   return editPlaylist(id, p => ({ items: [...p.items, ...ok] }));
 }
 
@@ -213,14 +214,14 @@ export function addToPlaylist(id: string, trackIds: readonly string[]) {
 const MOVED = 'That playlist changed since you opened the menu. Nothing was changed; try again.';
 export const removeFromPlaylist = (id: string, index: number, expected?: string) =>
   editPlaylist(id, p => {
-    if (expected !== undefined && p.items[index] !== expected) throw new Error(MOVED);
+    if (expected !== undefined && p.items[index] !== expected) throw new AppError(MOVED);
     return { items: p.items.filter((_, i) => i !== index) };
   });
 
 export function movePlaylistItem(id: string, from: number, to: number, expected?: string) {
   return editPlaylist(id, p => {
     const items = p.items.slice();
-    if (expected !== undefined && items[from] !== expected) throw new Error(MOVED);
+    if (expected !== undefined && items[from] !== expected) throw new AppError(MOVED);
     if (from < 0 || from >= items.length || to < 0 || to >= items.length) return {};
     const [x] = items.splice(from, 1);
     items.splice(to, 0, x);
@@ -235,14 +236,14 @@ export function deletePlaylist(id: string) {
 
 // ---- smart playlists (Pro) ----
 export function saveSmart(s: Omit<Smart, 'id'> & { id?: string }): Smart {
-  if (!isPro()) throw new Error(NEEDS_PRO.smart);
+  if (!isPro()) throw new AppError(NEEDS_PRO.smart);
   const name = cleanName(s.name);
-  if (!name) throw new Error('Give the smart playlist a name.');
+  if (!name) throw new AppError('Give the smart playlist a name.');
   const next: Smart = { ...s, name, id: s.id ?? newId() };
   // A list that, through others, would contain itself can never be worked out: refused before it is saved.
   const others = [...data.smart.filter(x => x.id !== next.id), next];
   if (next.rules.some(r => r.field === 'playlist' && pointsAt(others, r.value, next.id)))
-    throw new Error("A smart playlist can't include itself, or a smart playlist that already includes this one.");
+    throw new AppError("A smart playlist can't include itself, or a smart playlist that already includes this one.");
   store(() => db.putSmart(next));
   commit({ smart: [...data.smart.filter(x => x.id !== next.id), next] });
   return next;
@@ -263,7 +264,7 @@ export const needsPaid = <K extends keyof Settings>(key: K, value: Settings[K]):
   !isPro() && ((key === 'speed' && value !== 1) || (key === 'theme' && value !== 'paper'));
 
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
-  if (needsPaid(key, value)) throw new Error(key === 'speed' ? NEEDS_PRO.speed : NEEDS_PRO.theme);
+  if (needsPaid(key, value)) throw new AppError(key === 'speed' ? NEEDS_PRO.speed : NEEDS_PRO.theme);
   if (typeof value !== 'object' && value === data.settings[key]) return; // the value already in effect: nothing to write
   store(() => db.putSetting(key, value));
   commit({ settings: { ...data.settings, [key]: value } });

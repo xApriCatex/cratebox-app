@@ -1,6 +1,7 @@
 // Browser preview storage (design review on the PC). The phone uses db.native.ts (SQLite) instead.
 import type { Smart, Track } from './library';
 import { blank, checkData, type Data, type Playlist } from './model';
+import { AppError } from './error-words';
 
 const KEY = 'cratebox.v1';
 export const RESCUE_KEY = 'cratebox.v1.unreadable';
@@ -35,8 +36,8 @@ function read(): Data {
 
 function write(d: Data) {
   const s = storage();
-  if (!s) throw new Error(SAVE_FAILED);
-  try { s.setItem(KEY, JSON.stringify(d)); } catch { throw new Error(SAVE_FAILED); }
+  if (!s) throw new AppError(SAVE_FAILED);
+  try { s.setItem(KEY, JSON.stringify(d)); } catch { throw new AppError(SAVE_FAILED); }
 }
 
 function editable() {

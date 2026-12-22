@@ -2,6 +2,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { AppError } from './error-words';
 
 const shares = () => new Directory(Paths.cache, 'shares');
 let seq = 0;
@@ -44,6 +45,6 @@ export async function pickText(): Promise<string | null> {
   // A file that can't be read is refused in plain words, not the system's error (43ce).
   try { return f.textSync(); } catch (e) {
     console.warn('pick', e);
-    throw new Error("Couldn't read that file. If it's in iCloud, open it in the Files app first so it downloads, then try again.");
+    throw new AppError("Couldn't read that file. If it's in iCloud, open it in the Files app first so it downloads, then try again.");
   } finally { try { if (f.exists) f.delete(); } catch { /* as above */ } }
 }

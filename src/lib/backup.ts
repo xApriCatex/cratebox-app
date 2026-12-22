@@ -5,6 +5,7 @@
 // fourth playlist in the file, "s:0" for the first smart playlist, since ids differ from phone to phone).
 import { artistOf, type Rule, type Smart, sortKey, type Track } from './library';
 import { type Data, isSmart, newId, type Playlist } from './model';
+import { AppError } from './error-words';
 
 export const BACKUP_KIND = 'cratebox-library';
 /** A rule's list that no longer exists: matches no song, and the editor asks for another list. */
@@ -66,11 +67,11 @@ const NOT_A_BACKUP = "This file isn't a Cratebox library backup. Choose the file
 
 function parse(text: string): Backup {
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new Error(NOT_A_BACKUP); }
+  try { raw = JSON.parse(text); } catch { throw new AppError(NOT_A_BACKUP); }
   const b = raw as Partial<Backup>;
-  if (!b || typeof b !== 'object' || b.kind !== BACKUP_KIND) throw new Error(NOT_A_BACKUP);
-  if (b.version !== 1 && b.version !== 2) throw new Error('This backup was made by a newer Cratebox. Update Cratebox from the App Store, then restore it again.');
-  if (!Array.isArray(b.songs) || !Array.isArray(b.playlists) || !Array.isArray(b.smart)) throw new Error(NOT_A_BACKUP);
+  if (!b || typeof b !== 'object' || b.kind !== BACKUP_KIND) throw new AppError(NOT_A_BACKUP);
+  if (b.version !== 1 && b.version !== 2) throw new AppError('This backup was made by a newer Cratebox. Update Cratebox from the App Store, then restore it again.');
+  if (!Array.isArray(b.songs) || !Array.isArray(b.playlists) || !Array.isArray(b.smart)) throw new AppError(NOT_A_BACKUP);
   // Checked whole before anything merges: a damaged file is refused, never half restored. That includes every list a
   // smart rule points at (43bz): "gone", or a playlist or smart playlist the file really has.
   const linkOk = (v: unknown) => {
@@ -85,7 +86,7 @@ function parse(text: string): Backup {
       || s.rules.some(r => r.field === 'playlist' && !linkOk(r.value))).length;
   if (badSongs || badLists) {
     const what = [badSongs && `${badSongs} song${badSongs === 1 ? '' : 's'}`, badLists && `${badLists} playlist${badLists === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
-    throw new Error(`This backup is damaged: ${what} in it can't be read. Nothing was changed.`);
+    throw new AppError(`This backup is damaged: ${what} in it can't be read. Nothing was changed.`);
   }
   return b as Backup;
 }
