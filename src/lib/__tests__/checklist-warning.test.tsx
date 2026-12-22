@@ -49,7 +49,7 @@ jest.mock('../db', () => {
     if (db.readRefused) throw new Error('library unavailable');
     return jest.requireActual('../model').blank();
   };
-  return { db, loadAll, loadProblem: () => 0, putPlaylist: write, checkWritable: write };
+  return { db, loadAll, loadProblem: () => 0, unreadRows: () => 0, putPlaylist: write, checkWritable: write };
 });
 
 test('43bm: the existing save warning follows a failed write and an unread library to empty, missing and locked routes', async () => {

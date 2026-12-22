@@ -9,6 +9,7 @@ const mockShared: string[] = [];
 jest.mock('../db', () => ({
   loadAll: () => ({ tracks: [], playlists: [], smart: [], settings: jest.requireActual('../model').DEFAULT_SETTINGS }),
   loadProblem: () => 2,
+  unreadRows: () => 2,
   mergeAll: () => {},
 }));
 jest.mock('../pro', () => ({ isPro: () => true }));

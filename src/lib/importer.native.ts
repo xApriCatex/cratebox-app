@@ -10,7 +10,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { freeName, kindOf, safeName } from './formats';
 import type { Track } from './library';
 import { newId } from './model';
-import { covers, music } from './paths.native';
+import { covers, dirUri, music } from './paths.native';
 import { coverName, freshen, identity, reconcile, sameSong, wanted, type Found } from './scan';
 import { applyScan, getData, getSavedData, libraryDamaged, libraryUnreadable, savedLibraryVersion, savingBlocked } from './store';
 import { readTags } from './tags';
