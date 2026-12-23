@@ -16,6 +16,8 @@ export type Settings = {
   position: number;
   /** The empty-library sample tracks have been offered and turned down (or used). */
   samplesSeen: boolean;
+  /** How many of the rating prompt's moments are used up (rate.ts). Missing until this version has counted a play. */
+  rateAsked?: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = { theme: 'paper', speed: 1, queue: null, position: 0, samplesSeen: false };
@@ -96,6 +98,7 @@ export function cleanSettings(raw: Record<string, unknown>): Settings {
     && num(q.nextCount) && q.nextCount >= 0) s.queue = q;
   if (num(raw.position) && raw.position >= 0) s.position = raw.position;
   if (typeof raw.samplesSeen === 'boolean') s.samplesSeen = raw.samplesSeen;
+  if (num(raw.rateAsked) && Number.isInteger(raw.rateAsked) && raw.rateAsked >= 0) s.rateAsked = raw.rateAsked;
   return s;
 }
 

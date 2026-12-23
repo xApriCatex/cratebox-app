@@ -1,14 +1,17 @@
 // Library: every song, album, artist and folder, plus the free automatic lists.
-import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, AppState, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Art, Icon, IconButton, PlayShuffle, runImport, SongList, useFilesWait } from '@/components/music';
 import { Button, HEADING_MAX, Muted, Segmented } from '@/components/ui';
 import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
-import { useData } from '@/lib/store';
+import { useNow } from '@/lib/player';
+import { usePro } from '@/lib/pro';
+import { askOnLibrary, noteTrouble } from '@/lib/rate';
+import { getData, setSetting, useData, useNotices } from '@/lib/store';
 import { F, S, themed, useC } from '@/theme';
 
 type View_ = 'songs' | 'albums' | 'artists' | 'folders';
@@ -76,7 +79,32 @@ function Empty() {
   );
 }
 
+/** Apple's rating prompt (rate.ts), when the person is back on the Library, from another screen or another app, and all is well. */
+function RatingMoment() {
+  const { saveFailed, readFailed, problem } = useNotices();
+  const { saveWarning } = usePro();
+  const { busy, error, inboxStalled } = useScanProgress();
+  const { failed } = useNow();
+  const waiting = useFilesWait();
+  const wrong = saveFailed || readFailed || !!problem || saveWarning || !!error || inboxStalled || failed;
+  const calm = !wrong && !busy && !waiting;
+  useEffect(() => { if (wrong) noteTrouble(); }, [wrong]);
+  useFocusEffect(useCallback(() => {
+    if (!calm) return;
+    let here = true;
+    const ask = () => void askOnLibrary(getData, used => { try { setSetting('rateAsked', used); return true; } catch { return false; } }, () => here);
+    ask();
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') ask(); });
+    return () => { here = false; sub.remove(); };
+  }, [calm]));
+  return null;
+}
+
 export default function Library() {
+  return <><RatingMoment /><Lists /></>;
+}
+
+function Lists() {
   const st = useSt();
   const c = useC();
   const { tracks } = useData();

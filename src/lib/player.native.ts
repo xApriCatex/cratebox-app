@@ -11,7 +11,7 @@ import { isPro, NEEDS_PRO, onProChange } from './pro';
 import * as Q from './queue';
 import { getData, onChange, recordPlay, recordSkip, savePosition, saveQueue, SAVE_FAILED, setFlash, setSetting } from './store';
 import { countsAsPlay, countsAsSkip, syncOps, type Op } from './sync';
-import { maybeAskForRating } from './rate';
+import { notePlay, totalPlays } from './rate';
 import { AppError, errorWords } from './error-words';
 
 // ---- what the screens show ----
@@ -89,12 +89,11 @@ function skipIfMoved(): () => void {
 /** Shuffle that spreads artists out, plays songs you haven't heard lately first, and leaves out "Don't play in shuffle" songs. */
 const mix = () => Q.mixFor(getData().tracks);
 
-/** One more play on the song, and Apple's rating prompt when the library's total plays pass a milestone. */
+/** One more play on the song. A rating may be asked for when the person is next back on the Library (rate.ts). */
 function countPlay(id: string) {
-  const total = () => getData().tracks.reduce((n, t) => n + t.plays, 0);
-  const before = total();
+  const before = totalPlays(getData().tracks);
   try { recordPlay(id); } catch { return; } // a full phone: the play is lost, the music keeps playing
-  void maybeAskForRating(before, total());
+  notePlay(before, getData().settings, used => setSetting('rateAsked', used));
 }
 
 /** "End of this song" on the sleep timer: also when repeat-one starts the same song again. */

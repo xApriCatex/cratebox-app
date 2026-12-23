@@ -21,7 +21,7 @@ const mockPl = {
 jest.mock('expo-audio', () => ({ createAudioPlaylist: () => mockPl, setAudioModeAsync: async () => {} }));
 jest.mock('expo-file-system', () => ({ File: class { uri: string; constructor(...p: { uri?: string }[] | string[]) { this.uri = p.map(x => (typeof x === 'string' ? x : x.uri)).join('/'); } } }));
 jest.mock('../paths.native', () => ({ music: () => ({ uri: 'doc:' }), covers: () => ({ uri: 'cov:' }) }));
-jest.mock('../rate', () => ({ maybeAskForRating: async () => {} }));
+jest.mock('../rate', () => ({ notePlay: (before: number) => { mockPlays.push(before); }, totalPlays: () => 0 }));
 const mockPro = { on: true, listeners: [] as (() => void)[] };
 jest.mock('../pro', () => ({ isPro: () => mockPro.on, NEEDS_PRO: { sleep: 'Pro' }, onProChange: (f: () => void) => { mockPro.listeners.push(f); return () => {}; } }));
 const mockStore = {
