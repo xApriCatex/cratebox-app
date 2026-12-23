@@ -10,8 +10,8 @@ import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
 import { useNow } from '@/lib/player';
 import { usePro } from '@/lib/pro';
-import { askOnLibrary, noteTrouble } from '@/lib/rate';
-import { getData, setSetting, useData, useNotices } from '@/lib/store';
+import { askOnLibrary, noteTrouble, writeDownAsks } from '@/lib/rate';
+import { getData, getSavedData, setSetting, useData, useNotices } from '@/lib/store';
 import { F, S, themed, useC } from '@/theme';
 
 type View_ = 'songs' | 'albums' | 'artists' | 'folders';
@@ -92,6 +92,7 @@ function RatingMoment() {
   useEffect(() => { if (!wrong) return; noteTrouble(); return noteTrouble; }, [wrong]);
   useFocusEffect(useCallback(() => {
     if (!calm) return;
+    writeDownAsks(getSavedData(), setSetting);
     let here = true;
     const ask = () => void askOnLibrary(getData, used => { try { setSetting('rateAsked', used); return true; } catch { return false; } }, () => here);
     ask();

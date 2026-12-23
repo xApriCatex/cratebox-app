@@ -7,24 +7,26 @@
 import { AppState } from 'react-native';
 import * as StoreReview from 'expo-store-review';
 
-import type { Data, Settings } from './model';
+import type { Data } from './model';
 
 export const ASK_AT = [2, 150];
 /** Up to 1.1.1 nothing was stored about asking, and the prompt came at these totals. */
 const OLD_ASK_AT = [25, 150];
 const passed = (at: number[], n: number) => at.filter(t => n >= t).length;
 
-export const totalPlays = (tracks: Data['tracks']) => tracks.reduce((n, t) => n + t.plays, 0);
+const totalPlays = (tracks: Data['tracks']) => tracks.reduce((n, t) => n + t.plays, 0);
 
 /** A play was counted in this run of the app and nothing asked since. In memory only: opening the app never asks. */
 let played = false;
 
-/** Call when a play was counted. `before` is the library's total without it; `save` stores how many asks are used up. The
- *  first play this version counts writes that down for someone the older version may have asked. */
-export function notePlay(before: number, s: Settings, save: (used: number) => void): void {
-  played = true;
-  if (s.rateAsked !== undefined) return;
-  try { save(passed(OLD_ASK_AT, before)); } catch { /* a full phone: tried again at the next play */ }
+/** Call when a play was counted. */
+export function notePlay(): void { played = true; }
+
+/** Call when the Library is first on screen: how many asks the older version used up is worked out from the plays until
+ *  then, so it is written down before that total moves (another play, or songs deleted). */
+export function writeDownAsks(d: Data, save: (key: 'rateAsked', used: number) => void): void {
+  if (d.settings.rateAsked !== undefined) return;
+  try { save('rateAsked', passed(OLD_ASK_AT, totalPlays(d.tracks))); } catch { /* a full phone: tried again the next time */ }
 }
 
 /** Call when something went wrong on screen: no rating is asked for until another song has played well. */

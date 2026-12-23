@@ -16,7 +16,7 @@ export type Settings = {
   position: number;
   /** The empty-library sample tracks have been offered and turned down (or used). */
   samplesSeen: boolean;
-  /** How many of the rating prompt's moments are used up (rate.ts). Missing until this version has counted a play. */
+  /** How many of the rating prompt's moments are used up (rate.ts). Missing until it is known. */
   rateAsked?: number;
 };
 

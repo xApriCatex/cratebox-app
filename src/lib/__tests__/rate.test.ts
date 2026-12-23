@@ -1,20 +1,23 @@
 import { blank, checkData, cleanSettings } from '../model';
-import { ASK_AT, notePlay } from '../rate';
+import type { Track } from '../library';
+import { ASK_AT, writeDownAsks } from '../rate';
 
 test('43fx: the first ask is in reach of the first evening, not at a rare milestone', () => {
   expect(ASK_AT).toEqual([2, 150]);
 });
 
-test('the first play this version counts writes down what the older version may have asked (at 25 and 150)', () => {
-  const written = (before: number) => { const n: number[] = []; notePlay(before, blank().settings, u => n.push(u)); return n; };
+const library = (plays: number, rateAsked?: number) => ({ ...blank(), tracks: [{ plays } as Track], settings: { ...blank().settings, rateAsked } });
+
+test('what the older version may have asked (at 25 and 150) is worked out from the plays', () => {
+  const written = (plays: number) => { const n: number[] = []; writeDownAsks(library(plays), (_, u) => n.push(u)); return n; };
   expect([0, 24, 25, 149, 150].map(written)).toEqual([[0], [0], [1], [1], [2]]);
 });
 
-test('once written it is never worked out again; a phone too full to write it does not stop the music', () => {
+test('once written it is never worked out again; a phone too full to write it changes nothing', () => {
   const save = jest.fn();
-  notePlay(500, { ...blank().settings, rateAsked: 0 }, save);
+  writeDownAsks(library(500, 0), save);
   expect(save).not.toHaveBeenCalled();
-  expect(() => notePlay(1, blank().settings, () => { throw new Error('full'); })).not.toThrow();
+  expect(() => writeDownAsks(library(1), () => { throw new Error('full'); })).not.toThrow();
 });
 
 test('the mark survives a restart; a damaged one is left out without calling the library damaged', () => {

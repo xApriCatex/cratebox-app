@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 
 import Library from '../../app/(tabs)/index';
 import type { Track } from '../library';
-import { notePlay, noteTrouble, totalPlays } from '../rate';
+import { notePlay, noteTrouble } from '../rate';
 import * as store from '../store';
 
 jest.setTimeout(20_000); // the first test draws the whole screen for the first time: over 5 s on a busy PC
@@ -67,9 +67,8 @@ async function open(plays: number, asked?: number) {
 }
 /** A song listened to, as player.native.ts records it. */
 const play = () => act(async () => {
-  const before = totalPlays(store.getData().tracks);
   store.recordPlay('a');
-  notePlay(before, store.getData().settings, n => store.setSetting('rateAsked', n));
+  notePlay();
 });
 
 beforeEach(() => {
@@ -138,13 +137,21 @@ test('someone the older version asked at 25 is not asked again until 150', async
 
 test('someone the older version never reached (10 plays) is asked, and passing 25 before that loses nothing', async () => {
   await open(10);
-  await play();
   expect(used()).toBe(0); // written down at once: past 25 it would look like the older version had asked
-  for (let i = 11; i < 30; i++) await play();
+  for (let i = 10; i < 30; i++) await play();
   await comeBack();
   await later(5000);
   expect(mockAsked.n).toBe(1);
   expect(used()).toBe(1);
+});
+
+test('asked by the older version, then songs deleted until fewer than 25 plays are left: still not asked again', async () => {
+  await open(30);
+  await act(async () => { store.applyScan([T('a', 3)], []); });
+  await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
 });
 
 test('the Library or the app left before it settled: nothing then, nothing marked; it comes the next time', async () => {

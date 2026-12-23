@@ -11,7 +11,7 @@ import { isPro, NEEDS_PRO, onProChange } from './pro';
 import * as Q from './queue';
 import { getData, onChange, recordPlay, recordSkip, savePosition, saveQueue, SAVE_FAILED, setFlash, setSetting } from './store';
 import { countsAsPlay, countsAsSkip, syncOps, type Op } from './sync';
-import { notePlay, totalPlays } from './rate';
+import { notePlay } from './rate';
 import { AppError, errorWords } from './error-words';
 
 // ---- what the screens show ----
@@ -91,9 +91,8 @@ const mix = () => Q.mixFor(getData().tracks);
 
 /** One more play on the song. A rating may be asked for when the person is next back on the Library (rate.ts). */
 function countPlay(id: string) {
-  const before = totalPlays(getData().tracks);
   try { recordPlay(id); } catch { return; } // a full phone: the play is lost, the music keeps playing
-  notePlay(before, getData().settings, used => setSetting('rateAsked', used));
+  notePlay();
 }
 
 /** "End of this song" on the sleep timer: also when repeat-one starts the same song again. */
