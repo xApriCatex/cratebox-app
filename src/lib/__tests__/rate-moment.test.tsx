@@ -9,6 +9,7 @@ import type { Track } from '../library';
 import { notePlay, noteTrouble, totalPlays } from '../rate';
 import * as store from '../store';
 
+jest.setTimeout(20_000); // the first test draws the whole screen for the first time: over 5 s on a busy PC
 const mockAsked = { n: 0 };
 const mockFocus = { on: true, set: new Set<() => void>() };
 const mockDb = { refuse: false };
