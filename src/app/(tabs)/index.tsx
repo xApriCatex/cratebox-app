@@ -88,7 +88,8 @@ function RatingMoment() {
   const waiting = useFilesWait();
   const wrong = saveFailed || readFailed || !!problem || saveWarning || !!error || inboxStalled || failed;
   const calm = !wrong && !busy && !waiting;
-  useEffect(() => { if (wrong) noteTrouble(); }, [wrong]);
+  // Also as it is put right: a song played before that is no reason to ask now.
+  useEffect(() => { if (!wrong) return; noteTrouble(); return noteTrouble; }, [wrong]);
   useFocusEffect(useCallback(() => {
     if (!calm) return;
     let here = true;

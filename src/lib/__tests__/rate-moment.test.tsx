@@ -6,20 +6,20 @@ import { AppState } from 'react-native';
 
 import Library from '../../app/(tabs)/index';
 import type { Track } from '../library';
-import { blank, checkData } from '../model';
-import { askOnLibrary, notePlay, noteTrouble, totalPlays } from '../rate';
+import { notePlay, noteTrouble, totalPlays } from '../rate';
 import * as store from '../store';
 
 const mockAsked = { n: 0 };
 const mockFocus = { on: true, set: new Set<() => void>() };
-const mockDb = { refuse: false, start: null as unknown };
+const mockDb = { refuse: false };
 const mockNow = { failed: false, set: new Set<() => void>() };
 const mockScan = { busy: false, error: null as string | null, set: new Set<() => void>() };
 const mockWait = { kind: undefined as string | undefined };
 jest.mock('expo-store-review', () => ({ isAvailableAsync: async () => true, requestReview: async () => { mockAsked.n++; } }));
 jest.mock('../db', () => {
   const write = () => { if (mockDb.refuse) throw new Error('database or disk is full'); };
-  return { loadAll: () => mockDb.start ?? jest.requireActual('../model').blank(), loadProblem: () => 0, unreadRows: () => 0, checkWritable: write, putTracks: write, putSetting: write, batch: (f: () => void) => { write(); f(); }, delTracks: write, putPlaylists: write };
+  return { loadAll: () => jest.requireActual('../model').blank(), loadProblem: () => 0, unreadRows: () => 0, checkWritable: write,
+    putTracks: write, delTracks: write, putPlaylists: write, putSetting: write, batch: (f: () => void) => { write(); f(); } };
 });
 // useFocusEffect as the phone runs it: the effect runs while the screen is showing, and is undone when it is left.
 jest.mock('expo-router', () => ({
@@ -59,17 +59,10 @@ const used = () => store.getSavedData().settings.rateAsked;
 
 /** The app as just opened, on the Library, on a phone with this many plays; `asked` is what an earlier run stored. */
 async function open(plays: number, asked?: number) {
-  mockDb.start = { ...blank(), tracks: [T('a', plays), T('b')], settings: { ...blank().settings, ...(asked === undefined ? {} : { rateAsked: asked }) } };
-  await act(async () => { store.applyScan([T('x')], []); (store as unknown as { retryRead: () => boolean }).retryRead(); });
-  await act(async () => { load(); });
-  noteTrouble();
-  return render(<Library />);
-}
-/** Puts the phone's stored library on screen, as a launch does. */
-function load() {
-  const next = mockDb.start as ReturnType<typeof blank>;
-  store.applyScan(next.tracks, store.getSavedData().tracks.filter(t => !next.tracks.some(n => n.id === t.id)).map(t => t.id));
-  Object.assign(store.getSavedData().settings, { rateAsked: next.settings.rateAsked });
+  store.applyScan([T('a', plays), T('b')], []);
+  store.setSetting('rateAsked', asked as number);
+  noteTrouble(); // no play counted in this run yet
+  await render(<Library />);
 }
 /** A song listened to, as player.native.ts records it. */
 const play = () => act(async () => {
@@ -86,3 +79,133 @@ beforeEach(() => {
   mockDb.refuse = false; mockNow.failed = false; mockScan.busy = false; mockScan.error = null; mockWait.kind = undefined;
 });
 afterEach(() => { jest.useRealTimers(); });
+
+test('the first song asks nothing; back on the Library after the second it asks once, and later plays never', async () => {
+  await open(0);
+  await play();
+  await show(false);
+  await show(true);
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await play(); // the phone locked in a pocket, or the Library in full view: nothing pops up by itself
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await comeBack();
+  await later(1000);
+  expect(mockAsked.n).toBe(0);
+  await later(1000);
+  expect(mockAsked.n).toBe(1);
+  expect(used()).toBe(1);
+  for (let i = 0; i < 40; i++) await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+});
+
+test('back from another screen of the app counts too', async () => {
+  await open(1);
+  await show(false); // the player screen
+  await play();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await show(true);
+  await later(2000);
+  expect(mockAsked.n).toBe(1);
+});
+
+test('opening the app never asks, however much it has played', async () => {
+  await open(90, 0);
+  await later(60_000);
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+});
+
+test('someone the older version asked at 25 is not asked again until 150', async () => {
+  await open(30);
+  await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  expect(used()).toBe(1);
+  for (let i = 31; i < 150; i++) await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+  expect(used()).toBe(2);
+});
+
+test('someone the older version never reached (10 plays) is asked, and passing 25 before that loses nothing', async () => {
+  await open(10);
+  await play();
+  expect(used()).toBe(0); // written down at once: past 25 it would look like the older version had asked
+  for (let i = 11; i < 30; i++) await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+  expect(used()).toBe(1);
+});
+
+test('the Library or the app left before it settled: nothing then, nothing marked; it comes the next time', async () => {
+  await open(1, 0);
+  await play();
+  await comeBack();
+  await later(500);
+  await show(false);
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await show(true);
+  await later(500);
+  foreground = 'background';
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  expect(used()).toBe(0);
+  await comeBack();
+  await later(2000);
+  expect(mockAsked.n).toBe(1);
+});
+
+const redraw = (set: Set<() => void>) => set.forEach(l => l());
+test.each<[string, () => void, () => void]>([
+  ['a song would not load', () => { mockNow.failed = true; redraw(mockNow.set); }, () => { mockNow.failed = false; redraw(mockNow.set); }],
+  ['the music folder could not be read', () => { mockScan.error = 'x'; redraw(mockScan.set); }, () => { mockScan.error = null; redraw(mockScan.set); }],
+  ['a save was refused', () => { mockDb.refuse = true; try { store.setSetting('position', 5); } catch { /* refused */ } }, () => { mockDb.refuse = false; store.retrySaving(); }],
+])('after something went wrong (%s) nothing is asked, even once put right, until another song has played', async (_, breaks, mends) => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await open(1, 0);
+  await play();
+  await act(async () => breaks());
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await act(async () => mends());
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+});
+
+test('a phone too full to keep the mark: nothing is asked', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await open(1, 0);
+  await play();
+  mockDb.refuse = true;
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+});
+
+test('while music is being read in it waits', async () => {
+  await open(1, 0);
+  await play();
+  await act(async () => { mockScan.busy = true; redraw(mockScan.set); });
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await act(async () => { mockScan.busy = false; redraw(mockScan.set); });
+  await later(2000);
+  expect(mockAsked.n).toBe(1);
+});

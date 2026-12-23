@@ -21,17 +21,17 @@ const mockPl = {
 jest.mock('expo-audio', () => ({ createAudioPlaylist: () => mockPl, setAudioModeAsync: async () => {} }));
 jest.mock('expo-file-system', () => ({ File: class { uri: string; constructor(...p: { uri?: string }[] | string[]) { this.uri = p.map(x => (typeof x === 'string' ? x : x.uri)).join('/'); } } }));
 jest.mock('../paths.native', () => ({ music: () => ({ uri: 'doc:' }), covers: () => ({ uri: 'cov:' }) }));
-jest.mock('../rate', () => ({ notePlay: (before: number) => { mockPlays.push(before); }, totalPlays: () => 0 }));
+jest.mock('../rate', () => ({ notePlay: () => { mockStore.noted++; }, totalPlays: () => 0 }));
 const mockPro = { on: true, listeners: [] as (() => void)[] };
 jest.mock('../pro', () => ({ isPro: () => mockPro.on, NEEDS_PRO: { sleep: 'Pro' }, onProChange: (f: () => void) => { mockPro.listeners.push(f); return () => {}; } }));
 const mockStore = {
   data: { tracks: [] as Track[], settings: { queue: null as Q.Queue | null, position: 0, speed: 1 } },
-  failSave: false, flash: [] as string[], skips: [] as string[], positions: [] as number[],
+  failSave: false, failPlay: false, noted: 0, flash: [] as string[], skips: [] as string[], positions: [] as number[],
 };
 jest.mock('../store', () => ({
   getData: () => mockStore.data,
   onChange: () => () => {},
-  recordPlay: () => {}, recordSkip: (id: string) => mockStore.skips.push(id), savePosition: (t: number) => mockStore.positions.push(t), setSetting: () => {},
+  recordPlay: () => { if (mockStore.failPlay) throw new Error('SQLITE_FULL: database or disk is full'); }, recordSkip: (id: string) => mockStore.skips.push(id), savePosition: (t: number) => mockStore.positions.push(t), setSetting: () => {},
   SAVE_FAILED: 'full',
   setFlash: (t: string) => mockStore.flash.push(t),
   saveQueue: (q: Q.Queue) => { if (mockStore.failSave) throw new Error('SQLITE_FULL: database or disk is full'); mockStore.data.settings.queue = q; },
@@ -56,6 +56,8 @@ beforeEach(() => {
   mockPro.listeners = [];
   mockStore.positions = [];
   mockStore.data = { tracks: ['a', 'b', 'c'].map(T), settings: { queue: null, position: 0, speed: 1 } };
+  mockStore.failPlay = false;
+  mockStore.noted = 0;
   mockStore.failSave = false;
   mockStore.flash = [];
   mockStore.skips = [];
@@ -63,6 +65,20 @@ beforeEach(() => {
   P.playList(['a', 'b', 'c'], 0);
 });
 afterEach(() => jest.useRealTimers());
+
+test('half a song listened to is noted for the rating prompt, once; a play that could not be saved is not (43fx)', () => {
+  const listen = (to: number) => { for (let at = 0; at <= to; at += 0.5) tick({ currentTime: at, playing: true }); };
+  jest.advanceTimersByTime(6000); // the new queue has settled
+  listen(1.5);
+  expect(mockStore.noted).toBe(0);
+  listen(3.5);
+  expect(mockStore.noted).toBe(1);
+  mockStore.failPlay = true;
+  mockPl.currentIndex = 1;
+  mockPl.changed!();
+  listen(3.5);
+  expect(mockStore.noted).toBe(1);
+});
 
 test('end-of-song sleep saves the new index and metadata before Next', () => {
   P.setSleep('end');
