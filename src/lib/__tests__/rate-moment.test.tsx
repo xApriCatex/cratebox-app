@@ -206,6 +206,32 @@ test('a song that ended while the person was away counts on return, but not when
   expect(mockAsked.n).toBe(1);
 });
 
+test('the same when the phone slept meanwhile, which stops its steady clock', async () => {
+  await open(1, 0);
+  await leave();
+  await play();
+  jest.setSystemTime(Date.now() + 5 * 3600_000); // only the wall clock moved on
+  await comeBack();
+  await later(60_000);
+  expect(mockAsked.n).toBe(0);
+});
+
+test('an app just started (or just updated) has no moment waiting, however much was played before', async () => {
+  let rate!: typeof import('../rate');
+  jest.isolateModules(() => {
+    Object.defineProperty(require('react-native').AppState, 'currentState', { get: () => 'active', configurable: true });
+    rate = require('../rate');
+  });
+  store.applyScan([T('a', 90)], []);
+  store.setSetting('rateAsked', 0);
+  const ask = () => { void rate.askOnLibrary(store.getData, () => true, () => true); return later(10_000); };
+  await ask();
+  expect(mockAsked.n).toBe(0);
+  rate.notePlay(); // and it is this alone that was missing
+  await ask();
+  expect(mockAsked.n).toBe(1);
+});
+
 test('coming back reads the music folder again: the prompt waits for that and still comes, once', async () => {
   await open(1, 0);
   await leave();
