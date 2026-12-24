@@ -1,0 +1,44 @@
+# The moment Apple's rating prompt is asked for: back on the Library after two songs were listened to. run.sh then checks
+# the app noted exactly one ask. iOS decides itself whether it shows the prompt, so the prompt is closed if it came and
+# never required. The lists about listening are on the Library by now too (1.2.0 keeps them away until something was played).
+appId: app.cratebox
+name: Two songs played, then back on the Library
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Harbor Lights, .*"
+    timeout: 60000
+- tapOn:
+    text: "Harbor Lights, .*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Now playing: Harbor Lights.*"
+    timeout: 20000
+- tapOn: "Now playing: Harbor Lights.*"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 20000
+# Every song is 40 seconds long and counts as listened to after 20: by the third one, two have counted.
+- extendedWaitUntil:
+    visible: "Saltmarsh Waltz"
+    timeout: 180000
+- tapOn: "Close"
+- extendedWaitUntil:
+    visible: "Library"
+    timeout: 20000
+# The Library settles for a second and a half before the ask.
+- extendedWaitUntil:
+    visible: "Not Now"
+    timeout: 10000
+    optional: true
+- takeScreenshot: 22-rating-moment
+- runFlow:
+    when:
+      visible: "Not Now"
+    commands:
+      - tapOn: "Not Now"
+- extendedWaitUntil:
+    visible: "Recently added"
+    timeout: 20000
+- assertVisible: "Most played"
+- takeScreenshot: 23-library-after-listening
