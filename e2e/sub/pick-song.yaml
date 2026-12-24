@@ -5,16 +5,31 @@ appId: app.cratebox
 - extendedWaitUntil:
     visible: "(Cancel|Close)"
     timeout: 180000
-# Files opens on Recents or on the last folder: go to On My iPhone when the song is not in view.
-- runFlow:
-    when:
+# Files opens on Recents or on the last folder: go to On My iPhone when the song is not in view. The window's Cancel button
+# can be there well before its tabs are: looked for once, Browse was missed for good (Spokeshelf, run 51553574169). So it is
+# tried again until the song is in view.
+- repeat:
+    times: 6
+    while:
       notVisible: "Picker Song.*"
     commands:
-      - tapOn:
-          text: "Browse"
+      - extendedWaitUntil:
+          visible: "(Browse|On My iPhone)"
+          timeout: 30000
           optional: true
+      - runFlow:
+          when:
+            notVisible: "On My iPhone"
+          commands:
+            - tapOn:
+                text: "Browse"
+                optional: true
       - tapOn:
           text: "On My iPhone"
+          optional: true
+      - extendedWaitUntil:
+          visible: "Picker Song.*"
+          timeout: 20000
           optional: true
 - extendedWaitUntil:
     visible: "Picker Song.*"
