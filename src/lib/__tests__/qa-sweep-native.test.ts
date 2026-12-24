@@ -44,6 +44,7 @@ jest.mock('expo-file-system', () => {
   class Directory {
     path: string;
     constructor(...parts: unknown[]) { this.path = join(parts); }
+    get uri() { return this.path; }
     get name() { return this.path.slice(this.path.lastIndexOf('/') + 1); }
     get exists() { return [...mockFs.keys()].some(k => k.startsWith(this.path + '/')); }
     create() {}

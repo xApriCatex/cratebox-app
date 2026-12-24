@@ -1,4 +1,5 @@
 // A song opened in Cratebox from another app: brought in, never "Page not found" (as it was up to 1.1.1).
+import { redirectSystemPath } from '../../app/+native-intent';
 import { AppError } from '../error-words';
 import { noteTrouble } from '../rate';
 
@@ -11,21 +12,19 @@ jest.mock('../../components/music', () => ({ tellImport: async (r: unknown) => {
 jest.mock('../store', () => ({ setFlash: (t: string) => { mockTold.flash.push(t); } }));
 jest.mock('../rate', () => ({ noteTrouble: jest.fn() }));
 
-import { redirectSystemPath } from '../../app/+native-intent';
-
 const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms);
 const open = (path: string, initial = false) => redirectSystemPath({ path, initial });
 const at = (name: string) => `file:///private/var/mobile/Library/Mobile%20Documents/${name}`;
 
+beforeAll(() => { jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }); }); // once: the steady clock never goes back
 beforeEach(async () => {
-  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
   await wait(6000); // the last test's addresses are forgotten
   mockOpened.asked = [];
   mockOpened.answer = async () => ({ ...none, added: 1, listed: 1 });
   mockTold.notify = []; mockTold.flash = []; mockTold.result = [];
   (noteTrouble as jest.Mock).mockClear();
 });
-afterEach(() => { jest.useRealTimers(); });
+afterAll(() => { jest.useRealTimers(); });
 
 test('the person lands on the Library, the song is brought in, and what came of it is said', async () => {
   expect(open(at('My%20Song.mp3'), true)).toBe('/');
