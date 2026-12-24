@@ -11,13 +11,13 @@ import { FRESH_MS, notePlay, noteTrouble } from '../rate';
 import * as store from '../store';
 
 jest.setTimeout(20_000); // the first test draws the whole screen for the first time: over 5 s on a busy PC
-const mockAsked = { n: 0 };
+const mockAsked = { n: 0, refuses: false };
 const mockFocus = { on: true, set: new Set<() => void>() };
 const mockDb = { refuse: false };
 const mockNow = { failed: false, set: new Set<() => void>() };
 const mockScan = { busy: false, error: null as string | null, set: new Set<() => void>() };
 const mockWait = { kind: undefined as string | undefined };
-jest.mock('expo-store-review', () => ({ isAvailableAsync: async () => true, requestReview: async () => { mockAsked.n++; } }));
+jest.mock('expo-store-review', () => ({ isAvailableAsync: async () => true, requestReview: async () => { if (mockAsked.refuses) throw new Error('no window'); mockAsked.n++; } }));
 jest.mock('../db', () => {
   const write = () => { if (mockDb.refuse) throw new Error('database or disk is full'); };
   return { loadAll: () => jest.requireActual('../model').blank(), loadProblem: () => 0, unreadRows: () => 0, checkWritable: write,
@@ -77,7 +77,7 @@ beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
   toApp = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, f: (s: string) => void) => { toApp.push(f); return { remove: () => { toApp = toApp.filter(x => x !== f); } }; }) as never);
-  mockAsked.n = 0; foreground = 'active'; mockFocus.on = true; mockFocus.set.clear();
+  mockAsked.n = 0; mockAsked.refuses = false; foreground = 'active'; mockFocus.on = true; mockFocus.set.clear();
   mockDb.refuse = false; mockNow.failed = false; mockScan.busy = false; mockScan.error = null; mockWait.kind = undefined;
 });
 afterEach(() => { jest.useRealTimers(); });
@@ -275,6 +275,21 @@ test('a phone too full to keep the mark: nothing is asked, nothing counts as ask
   mockDb.refuse = false;
   await act(async () => { store.retrySaving(); });
   expect(used()).toBe(0);
+  await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+  expect(used()).toBe(1);
+});
+
+test('iOS refuses the prompt at the last moment: not remembered as asked, and the next song earns it again', async () => {
+  await open(1, 0);
+  await play();
+  mockAsked.refuses = true;
+  await comeBack();
+  await later(5000);
+  expect(used()).toBe(0);
+  mockAsked.refuses = false;
   await play();
   await comeBack();
   await later(5000);

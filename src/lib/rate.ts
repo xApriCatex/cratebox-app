@@ -68,9 +68,11 @@ export async function askOnLibrary(get: () => Data, mark: (used: number) => bool
     await new Promise(r => setTimeout(r, SETTLE_MS));
     const n = due(get());
     if (!n || !stillHere() || AppState.currentState !== 'active') return; // rule 43l: never prompt in the background
+    const before = get().settings.rateAsked ?? 0;
     if (!mark(n)) return;
     earned = null;
-    await StoreReview.requestReview();
+    // Refused at the last moment (iOS has no window in front just then): nothing was shown, so it is not remembered as asked.
+    try { await StoreReview.requestReview(); } catch { mark(before); }
   } catch {
     // A rating prompt is never worth an error message.
   }
