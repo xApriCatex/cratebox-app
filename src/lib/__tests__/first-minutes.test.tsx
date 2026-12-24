@@ -283,8 +283,11 @@ test.each<[string, Partial<ImportResult>]>([
     store.applyScan([T('a', { plays: 5, lastPlayed: 1 })], []);
     store.setSetting('rateAsked', 0);
     await open();
-    mockImport.answer = async () => { notePlay(); return { ...none, ...r }; };
-    await act(async () => { await runImport(); });
+    let answer!: (r: ImportResult) => void;
+    mockImport.answer = () => new Promise(res => { answer = res; });
+    await act(async () => { void runImport(); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(5000); notePlay(); }); // Files is open, the music goes on
+    await act(async () => { answer({ ...none, ...r }); });
     await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
     expect(mockAsked.n).toBe(0);
   } finally { jest.useRealTimers(); }
