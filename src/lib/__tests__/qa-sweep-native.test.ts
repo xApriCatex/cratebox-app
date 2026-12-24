@@ -515,10 +515,19 @@ test('the picker is asked for types iOS knows, as MIME types: Apple type names t
   // expo-file-system's own iOS code: these wildcards it maps itself, anything else goes to UTType(mimeType:).
   const swift = fs.readFileSync(path.join(__dirname, '../../../node_modules/expo-file-system/ios/FilePickingUtils.swift'), 'utf8');
   const wild = [...swift.matchAll(/case "([a-z*]+\/\*)"/g)].map(m => m[1]);
-  expect(wild).toContain('audio/*');
+  expect(wild).toEqual(expect.arrayContaining(['*/*', 'audio/*']));
   expect(swift).toMatch(/UTType\(mimeType: /);
   for (const t of PICK_TYPES) expect(wild.includes(t) || /^(audio|video)\/[a-z0-9.+-]+$/.test(t)).toBe(true);
-  expect(PICK_TYPES).toContain('audio/*'); // every audio type at once, so no format is forgotten
+  // Every file: a song is never greyed out for what the app it lies in (Google Drive, Dropbox) calls it.
+  expect(PICK_TYPES).toContain('*/*');
+});
+
+test('what is no song is left out with its reason, and an album still in a .zip with what to do about it', async () => {
+  mockStore.tracks = [];
+  for (const n of ['booklet.pdf', 'Album.ZIP', 'song.mp3']) { mockFs.set(`Elsewhere/${n}`, { size: 9, mtime: 1 }); mockPicked.push(`Elsewhere/${n}`); }
+  expect(await importFromFiles()).toMatchObject({ picked: 3, added: 1, listed: 1, skipped: ['booklet.pdf: not an audio file',
+    'Album.ZIP: a packed folder. Tap it in the Files app to unpack it, then choose the songs'] });
+  expect(mockStore.tracks.map(t => t.file)).toEqual(['song.mp3']);
 });
 
 test('a picker closed again adds nothing and is no failure; one that breaks is a failure in words', async () => {

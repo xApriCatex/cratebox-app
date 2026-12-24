@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 
-import { freeName, kindOf, safeName } from './formats';
+import { extOf, freeName, kindOf, safeName } from './formats';
 import type { Track } from './library';
 import { newId } from './model';
 import { covers, dirUri, music } from './paths.native';
@@ -320,13 +320,13 @@ export function tidyCovers(after: ScanOutcome = 'ok') {
 }
 
 /**
- * What the Files picker lets people choose, as MIME types: the only names its iOS side reads (FilePickingUtils.swift).
- * "audio/*" becomes Apple's own "any audio", which covers every format Cratebox plays; an .mp4 counts as a film there, so
- * it is named too. The robot run asks iOS itself about every format in PLAYABLE (e2e/picker_types.swift). Until 1.1.1 this
- * list held Apple's type names ("public.audio"): no valid MIME types, so iOS gives nothing for them, and Expo then lets
- * every file be chosen, booklets and pictures too.
+ * What the Files picker lets people choose, as MIME types: the only names its iOS side reads (FilePickingUtils.swift). Every
+ * file, on purpose: what a file counts as is said by the app it lies in (Google Drive, Dropbox), and a song it calls plain data
+ * would be greyed out without a word. What Cratebox can't take or play is told with its reason after the choice (copyIn).
+ * The robot run asks iOS itself about every format in PLAYABLE (e2e/picker_types.swift). Until 1.1.1 this list held Apple's
+ * type names ("public.audio"): no valid MIME types, so iOS gives nothing for them, and Expo offered every file by luck.
  */
-export const PICK_TYPES = ['audio/*', 'video/mp4'];
+export const PICK_TYPES = ['*/*'];
 export const PICKER_FAILED = "The Files app couldn't open just now. Nothing was added. Try again in a moment.";
 
 type NativePicker = { pickFileAsync?: (o: object) => Promise<{ uri: string }[]> };
@@ -392,7 +392,8 @@ function insideOwn(uri: string): string | null {
 }
 
 export const NOT_FROM_THERE = "couldn't be read from where it is. Tap + on the Library and pick it in Files instead";
-const NOT_AUDIO = 'not an audio file';
+/** A bought album often comes as a .zip, which Files unpacks with a tap. */
+const notAudio = (name: string) => (extOf(name) === 'zip' ? 'a packed folder. Tap it in the Files app to unpack it, then choose the songs' : 'not an audio file');
 const NOT_FOUND = "couldn't be found any more. Open it again from where you had it";
 const IN_INBOX = "couldn't be taken in just now. Cratebox tries again each time you open it";
 const NOT_LISTED = "is in Cratebox's folder, but the library couldn't take it in just now. Cratebox tries again each time you open it";
@@ -413,7 +414,7 @@ export async function importOpened(uris: readonly string[]): Promise<ImportResul
     const inInbox = /^inbox\/(.+)$/i.exec(own)?.[1];
     if (inInbox === undefined && listedCount([own])) continue; // already in the library
     let why: string;
-    if (kindOf(file.name) === 'not-audio') why = NOT_AUDIO;
+    if (kindOf(file.name) === 'not-audio') why = notAudio(file.name);
     else if (file.exists) why = inInbox === undefined ? NOT_LISTED : IN_INBOX;
     else {
       // Out of the Inbox, by this scan or by the one that ran as the app opened: followed to the name it has now.
@@ -444,7 +445,7 @@ async function copyIn(result: File[], cancelled: () => boolean, failed = "couldn
   try {
     for (const f of result) {
       if (cancelled()) break;
-      if (kindOf(f.name) === 'not-audio') { skipped.push(`${f.name}: ${NOT_AUDIO}`); continue; }
+      if (kindOf(f.name) === 'not-audio') { skipped.push(`${f.name}: ${notAudio(f.name)}`); continue; }
       const name = freeName(safeName(f.name), taken);
       const part = new File(incoming, name);
       try {
