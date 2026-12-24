@@ -1,12 +1,22 @@
 // QA sweep 2026-11-24 (reports/qa-sweep-2026-11-24-cratebox.md): the scanner, the delete and the import, run against an
 // in-memory folder. Each test names the finding it pins down.
-import { deleteSongFile, fileVersion, importFromFiles, invalidateScan, listedCount, scan } from '../importer.native';
+import fs from 'fs';
+import path from 'path';
+
+import { deleteSongFile, fileVersion, importFromFiles, importOpened, invalidateScan, listedCount, NOT_FROM_THERE, PICK_TYPES, PICKER_FAILED, scan } from '../importer.native';
 import type { Track } from '../library';
 import type { Tags } from '../tags';
 
 const mockFs = new Map<string, { size: number; mtime: number | null; body?: string }>();
 const mockPicked: string[] = [];
 const mockInbox = { hold: null as Promise<void> | null };
+// The phone's own Files picker, as expo-file-system's iOS side answers.
+const mockPicker = { asked: null as null | { multipleFiles: boolean; mimeTypes: string[] }, fails: null as unknown };
+jest.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => (name !== 'FileSystem' ? null : { pickFileAsync: async (o: { multipleFiles: boolean; mimeTypes: string[] }) => {
+  mockPicker.asked = o;
+  if (mockPicker.fails) throw mockPicker.fails;
+  return mockPicked.map(uri => ({ uri }));
+} }) }));
 jest.mock('expo-file-system', () => {
   const join = (parts: unknown[]) => parts.map(p => (typeof p === 'string' ? p : (p as { path: string }).path)).filter(Boolean).join('/');
   class File {
@@ -90,6 +100,8 @@ const failed: Tags = { ...good, title: 'renamed', artist: null, album: null, dur
 beforeEach(() => {
   mockFs.clear();
   mockPicked.length = 0;
+  mockPicker.asked = null;
+  mockPicker.fails = null;
   mockInbox.hold = null;
   mockStore.tracks = [{ ...song }];
   mockStore.playlists = ['old'];
@@ -492,4 +504,82 @@ test('43hk: a cancelled cloud copy cannot publish over a retry', async () => {
   expect(await slow).toMatchObject({ added: 0 });
   expect(mockFs.has('Music/retry.mp3')).toBe(true);
   expect([...mockFs.keys()].some(k => k.endsWith('slow.mp3'))).toBe(false);
+});
+
+// ---- the first five minutes (2026-12-24): the picker and songs opened from another app ----
+
+test('the picker is asked for types iOS knows, as MIME types: Apple type names there grey every song out', async () => {
+  await importFromFiles();
+  expect(mockPicker.asked).toEqual({ multipleFiles: true, mimeTypes: PICK_TYPES });
+  // expo-file-system's own iOS code: these wildcards it maps itself, anything else goes to UTType(mimeType:).
+  const swift = fs.readFileSync(path.join(__dirname, '../../../node_modules/expo-file-system/ios/FilePickingUtils.swift'), 'utf8');
+  const wild = [...swift.matchAll(/case "([a-z*]+\/\*)"/g)].map(m => m[1]);
+  expect(wild).toContain('audio/*');
+  expect(swift).toMatch(/UTType\(mimeType: /);
+  for (const t of PICK_TYPES) expect(wild.includes(t) || /^(audio|video)\/[a-z0-9.+-]+$/.test(t)).toBe(true);
+  expect(PICK_TYPES).toContain('audio/*'); // every audio type at once, so no format is forgotten
+});
+
+test('a picker closed again adds nothing and is no failure; one that breaks is a failure in words', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockPicker.fails = Object.assign(new Error('File picking was cancelled by the user'), { code: 'ERR_FILE_PICKING_CANCELLED' });
+  expect(await importFromFiles()).toMatchObject({ picked: 0, added: 0, skipped: [], outcome: 'ok' });
+  mockPicker.fails = Object.assign(new Error('Missing view controller'), { code: 'ERR_MISSING_VIEW_CONTROLLER' });
+  await expect(importFromFiles()).rejects.toMatchObject({ ours: true, message: PICKER_FAILED });
+});
+
+test('an import names the songs the iPhone can\'t play: by type, and by a name that is not true', async () => {
+  mockStore.tracks = [];
+  for (const n of ['a.mp3', 'b.wma', 'c.mp3']) { mockFs.set(`Elsewhere/${n}`, { size: n.length + n.charCodeAt(0), mtime: 1 }); mockPicked.push(`Elsewhere/${n}`); }
+  mockTags.mockImplementation(async name => ({ ...good, title: name, notAudio: name === 'c.mp3' }));
+  const r = await importFromFiles();
+  expect(r).toMatchObject({ picked: 3, added: 3, listed: 3, skipped: [], outcome: 'ok' });
+  expect([...r.cantPlay].sort()).toEqual(['b.wma', 'c.mp3']);
+});
+
+const none = { skipped: [], cantPlay: [], outcome: 'ok' };
+test('opened from another app: a copy iOS left in the Inbox is taken in and counted, by this scan or the one at the start', async () => {
+  mockStore.tracks = [];
+  mockFs.set('Music/Inbox/New song.mp3', { size: 7, mtime: 1 });
+  expect(await importOpened(['Music/Inbox/New%20song.mp3'.replace('%20', ' ')])).toMatchObject({ ...none, picked: 1, added: 1, listed: 1 });
+  expect(mockStore.tracks.map(t => t.file)).toEqual(['New song.mp3']);
+  mockFs.set('Music/Inbox/two.wma', { size: 8, mtime: 1 });
+  await scan(); // as the app opened
+  expect(await importOpened(['Music/Inbox/two.wma'])).toMatchObject({ added: 1, listed: 1, cantPlay: ['two.wma'] });
+});
+
+test('opened where it lies (Files): copied in, the original stays', async () => {
+  mockStore.tracks = [];
+  mockFs.set('iCloud/New.mp3', { size: 7, mtime: 1 });
+  expect(await importOpened(['iCloud/New.mp3'])).toMatchObject({ ...none, picked: 1, added: 1, listed: 1 });
+  expect(mockFs.has('iCloud/New.mp3')).toBe(true);
+  expect(mockFs.has('Music/New.mp3')).toBe(true);
+});
+
+test('opened where it lies and iOS won\'t let it be read: nothing is claimed, and the person is told what works', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockStore.tracks = [];
+  const { File } = jest.requireMock('expo-file-system');
+  const spy = jest.spyOn(File.prototype, 'copy').mockRejectedValue(new Error('not permitted'));
+  const r = await importOpened(['iCloud/New.mp3']);
+  spy.mockRestore();
+  expect(r).toMatchObject({ picked: 1, added: 0, listed: 0, skipped: [`New.mp3: ${NOT_FROM_THERE}`] });
+});
+
+test('opened from Cratebox\'s own folder: left as it is, never a second copy', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  expect(await importOpened(['Music/a.wav'])).toMatchObject({ ...none, picked: 1, added: 0 });
+  expect([...mockFs.keys()]).toEqual(['Music/a.wav']);
+});
+
+test('opened, but the Inbox could not be emptied or the library not saved: not called added; a booklet is named as no song', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockStore.tracks = [];
+  mockFs.set('Music/Inbox/New.mp3', { size: 7, mtime: 1 });
+  mockStore.failWrites = true;
+  expect(await importOpened(['Music/Inbox/New.mp3'])).toMatchObject({ added: 0, listed: 0, skipped: [expect.stringMatching(/^New\.mp3: couldn't be taken in just now/)] });
+  mockStore.failWrites = false;
+  mockFs.set('Music/Inbox/booklet.pdf', { size: 7, mtime: 1 });
+  expect(await importOpened(['Music/Inbox/booklet.pdf'])).toMatchObject({ added: 0, skipped: ['booklet.pdf: not an audio file'] });
+  expect(mockFs.has('Music/Inbox/booklet.pdf')).toBe(true);
 });

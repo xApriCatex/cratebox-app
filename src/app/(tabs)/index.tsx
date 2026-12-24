@@ -4,19 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Art, Icon, IconButton, PlayShuffle, runImport, SongList, useFilesWait } from '@/components/music';
+import { Art, Icon, IconButton, PlayShuffle, runImport, SongList, useFilesWait, useNothingPicked } from '@/components/music';
 import { Button, HEADING_MAX, Muted, Segmented } from '@/components/ui';
 import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
 import { useNow } from '@/lib/player';
 import { usePro } from '@/lib/pro';
-import { askOnLibrary, noteTrouble, writeDownAsks } from '@/lib/rate';
+import { askOnLibrary, libraryLeft, libraryShown, noteTrouble, writeDownAsks } from '@/lib/rate';
 import { getData, getSavedData, setSetting, useData, useNotices } from '@/lib/store';
 import { F, S, themed, useC } from '@/theme';
 
 type View_ = 'songs' | 'albums' | 'artists' | 'folders';
 
-function Header({ view, setView }: { view: View_; setView: (v: View_) => void }) {
+function Header({ view, setView, tiles }: { view: View_; setView: (v: View_) => void; tiles: boolean }) {
   const st = useSt();
   const c = useC();
   const { tracks } = useData();
@@ -41,12 +41,12 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
         <IconButton name={waiting ? 'xmark' : 'plus'} label={waiting ? 'Stop waiting for Files' : 'Import music from Files'} onPress={() => void runImport()} color={c.accent} />
         <IconButton name="gearshape" label="Settings" onPress={() => router.push('/settings')} color={c.accent} />
       </View>
-      {waiting ? <Muted accessibilityLiveRegion="polite">Tap × to stop waiting for Files.</Muted> : null}
+      {waiting && !scan.busy ? <Muted accessibilityLiveRegion="polite">Tap × to stop waiting for Files.</Muted> : null}
       {scan.busy ? <Muted accessibilityLiveRegion="polite">Reading your music… {scan.total ? `${scan.done} of ${scan.total}` : ''}</Muted> : null}
       {scan.error && !scan.inboxStalled ? <Muted style={{ color: c.danger }}>{scan.error}</Muted> : null}
       {tracks.length ? (
         <>
-          <View style={st.shortcuts}>
+          {tiles ? <View style={st.shortcuts}>
             {([['recent', 'Recently added', 'clock'], ['most', 'Most played', 'chart.bar'], ['played', 'Recently played', 'arrow.counterclockwise'],
               ['forgotten', 'Forgotten favourites', 'star'], ['never', 'Never played', 'music.note']] as const).map(([k, label, icon]) => (
               <Pressable key={k} onPress={() => router.push({ pathname: '/list/[kind]', params: { kind: k } })} accessibilityRole="button" accessibilityLabel={label}
@@ -55,7 +55,7 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
                 <Text style={st.shortcutText} numberOfLines={2}>{label}</Text>
               </Pressable>
             ))}
-          </View>
+          </View> : null}
           <Segmented<View_> options={[['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists'], ['folders', 'Folders']]} value={view} onChange={setView} />
         </>
       ) : null}
@@ -63,18 +63,44 @@ function Header({ view, setView }: { view: View_; setView: (v: View_) => void })
   );
 }
 
+/** One way to get music in: what it is about in bold, then what to do. */
+function Way({ lead, children }: { lead: string; children: string }) {
+  const st = useSt();
+  return <Muted><Text style={st.lead}>{lead}</Text> {children}</Muted>;
+}
+
+const FROM_COMPUTER = 'Connect this iPhone, open Finder on a Mac or the Apple Devices app on Windows, choose Files, and drop your music folders onto Cratebox.';
+const STREAMING = "Songs in Apple Music and other streaming apps can't be opened anywhere else. Cratebox needs the files themselves.";
+const NOTHING_THERE = 'Nothing in Files to pick?';
+
 function Empty() {
   const waiting = useFilesWait();
+  const nothingPicked = useNothingPicked();
   const st = useSt();
   const scan = useScanProgress();
+  useEffect(() => { if (nothingPicked && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(`${NOTHING_THERE} Ways to add music are below the Import button.`); }, [nothingPicked]);
   if (scan.busy) return null;
+  // What stands above the button never changes, so it never moves under a finger; only the words below it do.
   return (
     <View style={st.empty}>
       <Text style={st.emptyTitle} accessibilityRole="header">Your crate is empty</Text>
-      <Muted>Cratebox plays the music files you own: MP3, M4A (AAC and Apple Lossless), FLAC, WAV and AIFF. Nothing streams, nothing needs an account.</Muted>
+      <Muted>Cratebox plays the music files you own: MP3, M4A (AAC and Apple Lossless), FLAC, WAV and AIFF.</Muted>
       <Button label={waiting ? 'Stop waiting for Files' : 'Import from Files'} onPress={() => void runImport()} big />
-      <Muted>Or copy whole folders in from a computer: connect this iPhone, open Finder on a Mac or the Apple Devices app on Windows, choose Files, and drop your music onto Cratebox. Folders stay as you made them.</Muted>
-      <Muted>Music in the Apple Music app can't be opened by other apps; only files you have as files can be added.</Muted>
+      {nothingPicked ? (
+        <>
+          <Text style={st.emptyAsk} accessibilityRole="header">{NOTHING_THERE}</Text>
+          <Muted>Files shows what is saved on this iPhone or in iCloud Drive. To get music there:</Muted>
+          <Way lead="Bought or downloaded.">Songs you download in Safari land in Files, in the Downloads folder. If an album comes as a .zip, tap it there to unpack it.</Way>
+          <Way lead="On a computer.">{`Copy the songs to iCloud Drive. Or skip Files: ${FROM_COMPUTER[0].toLowerCase()}${FROM_COMPUTER.slice(1)}`}</Way>
+          <Way lead="Streaming.">{STREAMING}</Way>
+        </>
+      ) : (
+        <>
+          <Muted>Pick as many songs as you like. Cratebox keeps its own copies; the originals stay where they are.</Muted>
+          <Way lead="Music on a computer?">{FROM_COMPUTER}</Way>
+          <Way lead="Streaming?">{STREAMING}</Way>
+        </>
+      )}
     </View>
   );
 }
@@ -90,6 +116,13 @@ function RatingMoment() {
   const calm = !wrong && !busy && !waiting;
   // Also as it is put right: a song played before that is no reason to ask now.
   useEffect(() => { if (!wrong) return; noteTrouble(); return noteTrouble; }, [wrong]);
+  // Whether the person is looking at the Library, apart from whether all is calm there: coming back reads the music folder
+  // again, which only puts the prompt off, while leaving drops it (rate.ts).
+  useFocusEffect(useCallback(() => {
+    if (AppState.currentState === 'active') libraryShown();
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') libraryShown(); else libraryLeft(); });
+    return () => { libraryLeft(); sub.remove(); };
+  }, []));
   useFocusEffect(useCallback(() => {
     if (!calm) return;
     writeDownAsks(getSavedData(), setSetting);
@@ -106,11 +139,17 @@ export default function Library() {
   return <><RatingMoment /><Lists /></>;
 }
 
+const listenedTo = () => getData().tracks.some(t => t.plays > 0 || t.lastPlayed !== null);
+
 function Lists() {
   const st = useSt();
   const c = useC();
   const { tracks } = useData();
   const [view, setView] = useState<View_>('songs');
+  // The lists that sort by listening wait until there has been some: before that they are empty, and on a small phone they
+  // push the person's first songs off the screen. Looked at only as the Library comes into view, so no row moves under a tap.
+  const [tiles, setTiles] = useState(listenedTo);
+  useFocusEffect(useCallback(() => setTiles(listenedTo()), []));
   // The album grid is sized from the list's measured width, never the window's (split view, Stage Manager).
   const win = useWindowDimensions();
   const [measured, setMeasured] = useState(0);
@@ -119,7 +158,7 @@ function Lists() {
   const albumList = useMemo(() => (view === 'albums' ? albums(tracks) : []), [tracks, view]);
   const artistList = useMemo(() => (view === 'artists' ? artists(tracks) : []), [tracks, view]);
   const folderList = useMemo(() => (view === 'folders' ? folders(tracks) : []), [tracks, view]);
-  const header = <Header view={view} setView={setView} />;
+  const header = <Header view={view} setView={setView} tiles={tiles} />;
 
   if (!tracks.length || view === 'songs') {
     return <SongList tracks={songs} header={<>{header}{songs.length ? <PlayShuffle tracks={songs} /> : null}</>} empty={<Empty />} />;
@@ -179,5 +218,7 @@ const useSt = themed(c => StyleSheet.create({
   cardTitle: { fontFamily: F.sans, fontSize: 16, lineHeight: 21, fontWeight: '600', color: c.text },
   cardSub: { fontFamily: F.sans, fontSize: 14, lineHeight: 19, color: c.muted },
   empty: { padding: S.m, gap: S.m, marginTop: S.l },
+  emptyAsk: { fontFamily: F.serif, fontSize: 20, lineHeight: 26, fontWeight: '600', color: c.text },
+  lead: { fontWeight: '600', color: c.text },
   emptyTitle: { fontFamily: F.serif, fontSize: 24, lineHeight: 30, fontWeight: '600', color: c.text },
 }));

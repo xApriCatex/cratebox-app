@@ -2,11 +2,12 @@
 // listened to. Never on opening the app, never after something went wrong, never twice, never once the Library was left.
 /* eslint-disable @typescript-eslint/no-require-imports -- a fake's own parts are loaded inside it */
 import { act, render } from '@testing-library/react-native';
-import { AppState } from 'react-native';
+import { ActionSheetIOS, Alert, AppState } from 'react-native';
 
 import Library from '../../app/(tabs)/index';
+import { confirm, menu, notify } from '../../components/confirm';
 import type { Track } from '../library';
-import { notePlay, noteTrouble } from '../rate';
+import { FRESH_MS, notePlay, noteTrouble } from '../rate';
 import * as store from '../store';
 
 jest.setTimeout(20_000); // the first test draws the whole screen for the first time: over 5 s on a busy PC
@@ -33,7 +34,7 @@ jest.mock('expo-router', () => ({
   },
 }));
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
-jest.mock('../../components/music', () => ({ Art: () => null, Icon: () => null, IconButton: () => null, PlayShuffle: () => null, SongList: () => null, runImport: () => {}, useFilesWait: () => mockWait.kind }));
+jest.mock('../../components/music', () => ({ Art: () => null, Icon: () => null, IconButton: () => null, PlayShuffle: () => null, SongList: () => null, runImport: () => {}, useFilesWait: () => mockWait.kind, useNothingPicked: () => false }));
 jest.mock('../importer', () => ({ useScanProgress: () => {
   const R = require('react');
   return JSON.parse(R.useSyncExternalStore((l: () => void) => { mockScan.set.add(l); return () => { mockScan.set.delete(l); }; }, () => JSON.stringify({ busy: mockScan.busy, error: mockScan.error, done: 0, total: 0, checked: true, inboxStalled: false })));
@@ -55,6 +56,7 @@ let toApp: ((s: string) => void)[] = [];
 
 const later = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 const show = (on: boolean) => act(async () => { mockFocus.on = on; mockFocus.set.forEach(l => l()); });
+const leave = () => act(async () => { foreground = 'background'; toApp.forEach(f => f('background')); });
 const comeBack = () => act(async () => { foreground = 'active'; toApp.forEach(f => f('active')); });
 const used = () => store.getSavedData().settings.rateAsked;
 
@@ -154,23 +156,89 @@ test('asked by the older version, then songs deleted until fewer than 25 plays a
   expect(mockAsked.n).toBe(0);
 });
 
-test('the Library or the app left before it settled: nothing then, nothing marked; it comes the next time', async () => {
+test.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+  ['the Library left for another screen', () => show(false), () => show(true)],
+  ['the app left', () => leave(), () => comeBack()],
+])('%s before the prompt came: it is dropped, not kept for later, and the next song earns it again', async (_, away, back) => {
   await open(1, 0);
   await play();
   await comeBack();
   await later(500);
-  await show(false);
+  await away();
   await later(5000);
   expect(mockAsked.n).toBe(0);
-  await show(true);
-  await later(500);
-  foreground = 'background';
-  await later(5000);
+  await back();
+  await later(60_000);
   expect(mockAsked.n).toBe(0);
-  expect(used()).toBe(0);
+  expect(used()).toBe(0); // and nothing is remembered as asked
+  await play();
   await comeBack();
   await later(2000);
   expect(mockAsked.n).toBe(1);
+});
+
+test('the phone put to sleep while the prompt was on its way: hours later nothing pops up', async () => {
+  await open(1, 0);
+  await play();
+  await comeBack();
+  await later(500);
+  foreground = 'inactive'; // the app stands still from here: its timers run on only once it wakes
+  await act(async () => { toApp.forEach(f => f('inactive')); });
+  jest.setSystemTime(Date.now() + 5 * 3600_000);
+  await comeBack();
+  await later(60_000);
+  expect(mockAsked.n).toBe(0);
+});
+
+test('a song that ended while the person was away counts on return, but not when they return much later', async () => {
+  await open(1, 0);
+  await leave();
+  await play();
+  await later(FRESH_MS + 1000);
+  await comeBack();
+  await later(60_000);
+  expect(mockAsked.n).toBe(0);
+  await leave();
+  await play();
+  await later(FRESH_MS - 60_000);
+  await comeBack();
+  await later(2000);
+  expect(mockAsked.n).toBe(1);
+});
+
+test('coming back reads the music folder again: the prompt waits for that and still comes, once', async () => {
+  await open(1, 0);
+  await leave();
+  await play();
+  await comeBack();
+  await act(async () => { mockScan.busy = true; redraw(mockScan.set); });
+  await later(3000);
+  expect(mockAsked.n).toBe(0);
+  await act(async () => { mockScan.busy = false; redraw(mockScan.set); });
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+});
+
+test.each<[string, () => unknown]>([
+  ['a message', () => notify('x', 'y')],
+  ['a question', () => void confirm('x', 'y', 'OK')],
+  ['a song menu', () => menu('x', [])],
+])('%s over the Library ends the moment, before it or during the wait', async (_, opens) => {
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(ActionSheetIOS, 'showActionSheetWithOptions').mockImplementation(() => {});
+  await open(1, 0);
+  await play();
+  await act(async () => { opens(); });
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  await play();
+  await comeBack();
+  await later(500);
+  await act(async () => { opens(); });
+  await later(5000);
+  expect(mockAsked.n).toBe(0);
+  expect(used()).toBe(0);
 });
 
 const redraw = (set: Set<() => void>) => set.forEach(l => l());
@@ -196,7 +264,7 @@ test.each<[string, () => void, () => void]>([
   expect(mockAsked.n).toBe(1);
 });
 
-test('a phone too full to keep the mark: nothing is asked', async () => {
+test('a phone too full to keep the mark: nothing is asked, nothing counts as asked, and it comes once there is room', async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   await open(1, 0);
   await play();
@@ -204,6 +272,14 @@ test('a phone too full to keep the mark: nothing is asked', async () => {
   await comeBack();
   await later(5000);
   expect(mockAsked.n).toBe(0);
+  mockDb.refuse = false;
+  await act(async () => { store.retrySaving(); });
+  expect(used()).toBe(0);
+  await play();
+  await comeBack();
+  await later(5000);
+  expect(mockAsked.n).toBe(1);
+  expect(used()).toBe(1);
 });
 
 test('while music is being read in it waits', async () => {
