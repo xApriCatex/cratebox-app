@@ -9,10 +9,12 @@ export const useScanProgress = () => useSyncExternalStore(() => () => {}, () => 
 export const scan = async (_fresh = false): Promise<ScanOutcome> => 'ok';
 export const tidyCovers = (_after?: ScanOutcome) => {};
 export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
-export type ImportResult = { added: number; files: string[]; listed: number; skipped: string[]; outcome: ScanOutcome };
+export type ImportResult = { picked: number; added: number; files: string[]; listed: number; skipped: string[]; cantPlay: string[]; outcome: ScanOutcome };
+const nothing: ImportResult = { picked: 0, added: 0, files: [], listed: 0, skipped: [], cantPlay: [], outcome: 'ok' };
 export const listedCount = (_files: readonly string[]) => 0;
 export type DeleteOutcome = ScanOutcome | 'changed' | 'retry';
-export const importFromFiles = async (_cancelled?: () => boolean): Promise<ImportResult> => ({ added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' });
+export const importFromFiles = async (_cancelled?: () => boolean): Promise<ImportResult> => nothing;
+export const importOpened = async (_uris: readonly string[]): Promise<ImportResult> => nothing;
 export type FileVersion = { size: number; mtime: number; digest: string };
 export const fileVersion = async (_t: Track): Promise<FileVersion | null> => null;
 export const deleteSongFile = async (_t: Track, _seen: FileVersion | null): Promise<DeleteOutcome> => 'ok';

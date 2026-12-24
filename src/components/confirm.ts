@@ -1,9 +1,14 @@
+// Anything that covers the screen ends the moment for a rating (rate.ts): one asked as a message closes would land on
+// top of a question, a failure or a delete.
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
+
+import { noteTrouble } from '@/lib/rate';
 
 import { onePerLabel } from './menu-items';
 
 /** Asks before something that can't be undone. Resolves true if the user agrees. */
 export function confirm(title: string, message: string, ok: string): Promise<boolean> {
+  noteTrouble();
   return new Promise(resolve =>
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
@@ -13,6 +18,7 @@ export function confirm(title: string, message: string, ok: string): Promise<boo
 }
 
 export function notify(title: string, message: string) {
+  noteTrouble();
   Alert.alert(title, message);
 }
 
@@ -21,6 +27,7 @@ export type MenuItem = { label: string; run: () => void; danger?: boolean; repla
 
 /** The phone's own action sheet (long press on a song, the "…" button). Cancel is added. */
 export function menu(title: string, all: MenuItem[]) {
+  noteTrouble();
   const items = onePerLabel(all);
   if (Platform.OS === 'ios') {
     const danger = items.findIndex(i => i.danger);
@@ -35,6 +42,7 @@ export function menu(title: string, all: MenuItem[]) {
 
 /** One line of text from the user (a playlist name). Resolves null on Cancel. iOS only has a text prompt; elsewhere the default is used. */
 export function ask(title: string, message: string, ok: string, value = ''): Promise<string | null> {
+  noteTrouble();
   return new Promise(resolve => {
     if (Platform.OS !== 'ios') { resolve(value || title); return; }
     Alert.prompt(title, message, [

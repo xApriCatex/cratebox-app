@@ -2,9 +2,11 @@
 // - Import: the Files app picker (iCloud Drive, On My iPhone, other apps' folders) copies songs into Cratebox's folder.
 // - Finder / the Files app: songs dropped straight into the folder are found on the next scan (launch, return to the
 //   app, or a change seen by the folder watcher).
-// - "Open in Cratebox" from another app: iOS puts the file in Documents/Inbox; it is moved into the music folder.
+// - A song opened in Cratebox from another app (importOpened): iOS puts a copy in Documents/Inbox, which is moved into the
+//   music folder, or hands over the address of the file where it lies, which is copied in.
 // The scan only reads tags for new or changed files, so a library of thousands opens in a moment.
 import { useSyncExternalStore } from 'react';
+import { requireOptionalNativeModule } from 'expo';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { freeName, kindOf, safeName } from './formats';
@@ -14,7 +16,7 @@ import { covers, dirUri, music } from './paths.native';
 import { coverName, freshen, identity, reconcile, sameSong, wanted, type Found } from './scan';
 import { applyScan, getData, getSavedData, libraryDamaged, libraryUnreadable, savedLibraryVersion, savingBlocked } from './store';
 import { readTags } from './tags';
-import { errorWords } from './error-words';
+import { AppError, errorWords } from './error-words';
 
 // ---- progress the screens can show ("Adding songs: 120 of 400") ----
 /** `checked`: the first look at the folder since launch has finished, so a song missing now is really gone. */
@@ -315,36 +317,103 @@ export function tidyCovers(after: ScanOutcome = 'ok') {
   } catch (e) { console.warn('tidy covers', e); }
 }
 
-const AUDIO_TYPES = ['public.audio', 'public.mp3', 'public.mpeg-4-audio', 'com.apple.m4a-audio', 'org.xiph.flac', 'com.microsoft.waveform-audio', 'public.aiff-audio'];
-
 /**
- * The Files app picker. Picked songs are copied into Cratebox's own folder (the original stays where it was), then
- * scanned. Returns how many were added and, in plain words, any that weren't and why.
+ * What the Files picker lets people choose, as MIME types: the only names its iOS side reads (FilePickingUtils.swift).
+ * "audio/*" becomes Apple's own "any audio", which covers every format Cratebox plays; an .mp4 counts as a film there, so
+ * it is named too. Until 1.1.1 this list held Apple's type names ("public.audio"): read as MIME types, iOS knows none of
+ * them and answers with a made-up type that no real file has, which leaves the songs in the picker greyed out.
  */
+export const PICK_TYPES = ['audio/*', 'video/mp4'];
+export const PICKER_FAILED = "The Files app couldn't open just now. Nothing was added. Try again in a moment.";
+
+type NativePicker = { pickFileAsync?: (o: object) => Promise<{ uri: string }[]> };
+/** The picker, asked directly: Expo's File.pickFileAsync turns every failure into "cancelled", so a picker that never opened
+ *  would look like a change of mind. Null only when nothing was picked. */
+async function pickAudio(): Promise<File[] | null> {
+  const options = { multipleFiles: true as const, mimeTypes: PICK_TYPES };
+  const native = requireOptionalNativeModule<NativePicker>('FileSystem');
+  if (!native?.pickFileAsync) {
+    const r = await File.pickFileAsync(options);
+    return r.canceled || !r.result?.length ? null : r.result;
+  }
+  try {
+    const got = await native.pickFileAsync(options);
+    return got?.length ? got.map(f => new File(f.uri)) : null;
+  } catch (e) {
+    const err = e as { code?: string; message?: string } | null;
+    if (err?.code === 'ERR_FILE_PICKING_CANCELLED' || /cancel/i.test(err?.message ?? '')) return null; // raw-ok: read, not shown
+    console.warn('picker', e);
+    throw new AppError(PICKER_FAILED);
+  }
+}
+
 let clearedStaging = false;
 /**
- * `added`: files copied in. `files`: where they went. `listed`: how many of them the library shows now (a scan can be
- * 'ok' and still leave a copy out, one that couldn't be read yet). `outcome`: whether the scan itself finished.
+ * `picked`: files chosen (0: the picker was closed again). `added`: files copied in. `files`: where they went. `listed`:
+ * how many of them the library shows now (a scan can be 'ok' and still leave a copy out, one that couldn't be read yet).
+ * `skipped`: in plain words, any that weren't added and why. `cantPlay`: added ones the iPhone can't play. `outcome`:
+ * whether the scan itself finished.
  */
-export type ImportResult = { added: number; files: string[]; listed: number; skipped: string[]; outcome: ScanOutcome };
+export type ImportResult = { picked: number; added: number; files: string[]; listed: number; skipped: string[]; cantPlay: string[]; outcome: ScanOutcome };
+const nothing = (picked = 0): ImportResult => ({ picked, added: 0, files: [], listed: 0, skipped: [], cantPlay: [], outcome: 'ok' });
 /** How many of these files the library lists right now: each copied file counts only once it is really there. */
 export const listedCount = (files: readonly string[]) => { const have = new Set(getData().tracks.map(t => t.file)); return files.filter(f => have.has(f)).length; };
+/** The Files app picker. Picked songs are copied into Cratebox's own folder (the original stays where it was), then scanned. */
 export async function importFromFiles(cancelled = () => false): Promise<ImportResult> {
-  const picked = await File.pickFileAsync({ multipleFiles: true, mimeTypes: AUDIO_TYPES });
-  if (picked.canceled || !picked.result) return { added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' };
+  const picked = await pickAudio();
+  if (!picked) return nothing();
   try {
-    if (cancelled()) return { added: 0, files: [], listed: 0, skipped: [], outcome: 'ok' };
-    return await copyIn(picked.result, cancelled);
+    if (cancelled()) return nothing(picked.length);
+    return await copyIn(picked, cancelled);
   } finally {
     // The picker hands over copies in the app's own temporary folders. Anything anywhere else is somebody's original: never deleted.
     const own = [dirUri(Paths.cache), dirUri(Paths.document.parentDirectory) + '/tmp'];
-    for (const f of picked.result) {
+    for (const f of picked) {
       try { if (own.some(root => f.uri.startsWith(root + '/')) && f.exists) f.delete(); } catch (e) { console.warn('picker cleanup', e); }
     }
   }
 }
 
-async function copyIn(result: File[], cancelled: () => boolean): Promise<ImportResult> {
+/** The part of a file's address inside Cratebox's own folder; null when it lies anywhere else. */
+function insideOwn(uri: string): string | null {
+  const plain = (s: string) => {
+    let p = s;
+    try { p = decodeURIComponent(s); } catch { /* a bare % in a name: compared as it is */ }
+    // iOS writes the same folder with and without /private in front.
+    return p.replace(/^file:\/\/(localhost)?/, '').replace(/^\/private(?=\/)/, '').normalize('NFC');
+  };
+  const root = plain(dirUri(music())) + '/', path = plain(uri);
+  return path.startsWith(root) ? path.slice(root.length) : null;
+}
+
+export const NOT_FROM_THERE = "couldn't be read from where it is. Tap + on the Library and pick it in Files instead";
+
+/**
+ * Songs opened in Cratebox from another app or the Files app. iOS leaves a copy in Documents/Inbox, which the scan moves
+ * in, or gives the address of the file where it lies, which is copied like a picked one (the original stays). iOS may
+ * refuse to let that one be read: then the person is told to use the picker, which can always read it. A song already in
+ * Cratebox's own folder is left as it is.
+ */
+export async function importOpened(uris: readonly string[]): Promise<ImportResult> {
+  const own = uris.map(insideOwn);
+  const inbox = uris.filter((_, i) => /^inbox\//i.test(own[i] ?? ''));
+  const outside = uris.filter((_, i) => own[i] === null);
+  const r = outside.length ? await copyIn(outside.map(u => new File(u)), () => false, NOT_FROM_THERE)
+    : { ...nothing(), outcome: await scan() };
+  for (const f of inbox.map(u => new File(u))) {
+    if (kindOf(f.name) === 'not-audio') r.skipped.push(`${f.name}: not an audio file`);
+    // Out of the Inbox means taken in, by this scan or by the one that ran as the app opened.
+    else if (f.exists || r.outcome !== 'ok') r.skipped.push(`${f.name}: couldn't be taken in just now. Cratebox tries again each time you open it`);
+    else {
+      r.added++;
+      r.listed++;
+      if (kindOf(f.name) !== 'playable') r.cantPlay.push(f.name);
+    }
+  }
+  return { ...r, picked: uris.length };
+}
+
+async function copyIn(result: File[], cancelled: () => boolean, failed = "couldn't be copied (the phone may be full)"): Promise<ImportResult> {
   // Each copy goes into a hidden folder the scan never reads and is moved into place only once complete, so a
   // half-copied song is never listed, and a copy that fails (a full phone) is reported, not counted.
   // A cancelled iCloud copy can finish after the next import has started.
@@ -375,7 +444,7 @@ async function copyIn(result: File[], cancelled: () => boolean): Promise<ImportR
       } catch (e) {
         console.warn('import', e);
         try { if (part.exists) part.delete(); } catch { /* cleared at the next import */ }
-        skipped.push(`${f.name}: couldn't be copied (the phone may be full)`);
+        skipped.push(`${f.name}: ${failed}`);
       }
     }
   } finally {
@@ -383,7 +452,9 @@ async function copyIn(result: File[], cancelled: () => boolean): Promise<ImportR
   }
   // A copied file the library couldn't take in is not "added": the screen says so and offers to try again.
   const outcome = cancelled() && !added ? 'ok' : await scan();
-  return { added, files, listed: listedCount(files), skipped, outcome };
+  const there = new Set(files);
+  const cantPlay = getData().tracks.filter(t => !t.playable && there.has(t.file)).map(t => t.file);
+  return { picked: result.length, added, files, listed: listedCount(files), skipped, cantPlay, outcome };
 }
 
 /** How a delete went: 'changed' means nothing was deleted, because the file is no longer the one the user confirmed. */

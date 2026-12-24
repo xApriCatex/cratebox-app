@@ -9,9 +9,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { attempt } from '@/components/attempt';
 import { ask, confirm, menu, type MenuItem, notify } from '@/components/confirm';
 import { blankCover, coverSeed } from '@/lib/blank-cover';
-import { coverUri, deleteSongFile, fileVersion, importFromFiles, listedCount, scan } from '@/lib/importer';
+import { importWords } from '@/lib/import-words';
+import { coverUri, deleteSongFile, fileVersion, importFromFiles, type ImportResult, listedCount, scan } from '@/lib/importer';
 import { albums, artistOf, fmtTime, folderOf, formatOf, type Track, UNKNOWN_ALBUM } from '@/lib/library';
 import * as P from '@/lib/player';
+import { noteTrouble } from '@/lib/rate';
 import { createPlaylist, getData, setFlash, setNoShuffle, setRating, useData } from '@/lib/store';
 import { F, NUM, S, themed, useC } from '@/theme';
 import { errorWords } from '@/lib/error-words';
@@ -151,32 +153,51 @@ export async function withFiles(kind: 'music' | 'backup', work: (cancelled: () =
   finally { if (filesWait === token) showWait(null); }
 }
 
-/** The Import button: the Files picker, then one line saying what came in. */
+/** The Files picker was closed with nothing chosen: often there was nothing to choose, so the empty Library then says how
+ *  to get music onto the phone. */
+let nothingPicked = false;
+export const useNothingPicked = () => useSyncExternalStore(subscribeFiles, () => nothingPicked, () => false);
+function setNothingPicked(next: boolean) {
+  nothingPicked = next;
+  filesListeners.forEach(fn => fn());
+}
+
+/** Says what came in. All of it, and it plays: one line in the bar. Anything else: a message that waits to be read. */
+export async function tellImport(r: ImportResult): Promise<void> {
+  const { title, detail } = importWords(r);
+  // Copied but not yet in the library (it couldn't be read or saved just now): never reported as added. Each file
+  // counts only once the library really lists it, after the retry too.
+  if (r.added && (r.outcome !== 'ok' || r.listed < r.added)) {
+    const n = `${r.added} ${r.added === 1 ? 'song' : 'songs'}`;
+    const retry = await confirm(`Copied ${n}, not listed yet`, `The ${r.added === 1 ? 'file is' : 'files are'} safely in Cratebox's folder, but the library couldn't take ${r.added === 1 ? 'it' : r.listed ? `${r.added - r.listed} of them` : 'them'} in just now.${detail ? `\n\n${detail}` : ''}`, 'Try again');
+    if (!retry) return;
+    const again = await scan();
+    const listed = listedCount(r.files);
+    setFlash(again === 'ok' && listed === r.added ? `Added ${n}` : listed
+      ? `Added ${listed} of ${r.added}. Cratebox tries the rest again each time you open it.`
+      : "Still couldn't update the library. Cratebox tries again each time you open it.");
+  } else if (detail) notify(title, detail);
+  else setFlash(`${title}.`);
+}
+
+/** The Import button: the Files picker, then what came in. */
 export const runImport = () => withFiles('music', async cancelled => {
+  noteTrouble(); // bringing music in is its own errand: a rating waits for the next song
   try {
     const r = await importFromFiles(cancelled);
     if (cancelled()) return;
-    if (r.added || r.skipped.length) {
-      // The importer's own reasons (not audio, phone full), so a copy failure is never blamed on the file's format.
-      const why = r.skipped.length === 1 ? ` Skipped ${r.skipped[0]}.` : r.skipped.length ? ` Skipped ${r.skipped.length}: ${r.skipped.slice(0, 2).join('; ')}${r.skipped.length > 2 ? '; …' : ''}.` : '';
-      const n = `${r.added} ${r.added === 1 ? 'song' : 'songs'}`;
-      // Copied but not yet in the library (it couldn't be read or saved just now): never reported as added. Each file
-      // counts only once the library really lists it, after the retry too.
-      if (r.added && (r.outcome !== 'ok' || r.listed < r.added)) {
-        const retry = await confirm(`Copied ${n}, not listed yet`, `The ${r.added === 1 ? 'file is' : 'files are'} safely in Cratebox's folder, but the library couldn't take ${r.added === 1 ? 'it' : r.listed ? `${r.added - r.listed} of them` : 'them'} in just now.${why}`, 'Try again');
-        if (retry) {
-          const again = await scan();
-          const listed = listedCount(r.files);
-          setFlash(again === 'ok' && listed === r.added ? `Added ${n}` : listed
-            ? `Added ${listed} of ${r.added}. Cratebox tries the rest again each time you open it.`
-            : "Still couldn't update the library. Cratebox tries again each time you open it.");
-        }
-        return;
-      }
-      setFlash(`${r.added ? `Added ${n}.` : ''}${why}`.trim());
-    }
-  } catch (e) { if (!cancelled()) setFlash(`Couldn't import: ${errorWords(e)}`); }
+    if (!r.picked) setNothingPicked(true);
+    if (r.added) setNothingPicked(false);
+    if (r.added || r.skipped.length) await tellImport(r);
+  } catch (e) { if (!cancelled()) notify("Couldn't import", errorWords(e)); }
 });
+
+export const KEEPS_PLAYING = 'Cratebox keeps playing when you lock the phone or switch apps.';
+/** Plays from a list; `start` says how. The very first time, one line tells what can't be seen: the music goes on. */
+function playFrom(start: () => void) {
+  const first = !getData().settings.queue;
+  if (attempt(start, "Couldn't play") && first && (getData().settings.queue?.at ?? -1) >= 0) setFlash(KEEPS_PLAYING);
+}
 
 /** Asks for a name and makes a playlist; `then` gets its id. */
 export async function newPlaylist(then?: (id: string) => void) {
@@ -201,7 +222,7 @@ export const SongRow = memo(function SongRow({ t, onPress, number, art = true, e
   // the browser refuses it. VoiceOver users also get More as an action on the row.
   return (
     <View style={st.rowOuter}>
-      <Pressable onPress={t.playable ? onPress : () => setFlash(`This iPhone can't play ${t.title} (the file type isn't supported).`)}
+      <Pressable onPress={t.playable ? onPress : () => { noteTrouble(); setFlash(`This iPhone can't play ${t.title} (the file type isn't supported).`); }}
         onLongPress={() => songMenu(t, extra)} delayLongPress={350}
         accessibilityRole="button" accessibilityLabel={`${t.title}, ${line2}${playing ? ', now playing' : ''}${t.playable ? '' : ', cannot play'}`}
         accessibilityHint="Plays the song. Touch and hold for more."
@@ -228,7 +249,7 @@ export function SongList({ tracks, header, empty, numbered, art = true, extraFor
   const st = useSt();
   const ids = tracks.map(t => t.id);
   const idsKey = ids.join('|');
-  const play = useCallback((i: number) => { attempt(() => P.playList(ids, i), "Couldn't play"); }, [idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const play = useCallback((i: number) => playFrom(() => P.playList(ids, i)), [idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <SafeAreaView style={st.screen} edges={['left', 'right']}>
       <FlatList
@@ -256,11 +277,11 @@ export function PlayShuffle({ tracks }: { tracks: readonly Track[] }) {
   const none = !tracks.some(t => t.playable);
   return (
     <View style={st.playShuffle}>
-      <Pressable disabled={none} onPress={() => attempt(() => P.playList(ids, 0), "Couldn't play")} accessibilityRole="button" accessibilityLabel="Play"
+      <Pressable disabled={none} onPress={() => playFrom(() => P.playList(ids, 0))} accessibilityRole="button" accessibilityLabel="Play"
         style={({ pressed }) => [st.bigBtn, (pressed || none) && { opacity: none ? 0.45 : 0.75 }]}>
         <Icon name="play.fill" size={18} color={useC().accent} /><Text style={st.bigBtnText}>Play</Text>
       </Pressable>
-      <Pressable disabled={none} onPress={() => attempt(() => P.shuffleAll(ids), "Couldn't play")} accessibilityRole="button" accessibilityLabel="Shuffle"
+      <Pressable disabled={none} onPress={() => playFrom(() => P.shuffleAll(ids))} accessibilityRole="button" accessibilityLabel="Shuffle"
         style={({ pressed }) => [st.bigBtn, (pressed || none) && { opacity: none ? 0.45 : 0.75 }]}>
         <Icon name="shuffle" size={18} color={useC().accent} /><Text style={st.bigBtnText}>Shuffle</Text>
       </Pressable>
