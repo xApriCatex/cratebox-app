@@ -17,7 +17,13 @@ name: Songs copied in show up and play
 # The second line is the artist and album read from inside the file, not guessed from its name.
 - assertVisible: "Harbor Lights, Ostrel Quay · Tidewater.*"
 - assertVisible: "Copper Kettle, Brindle Fen · Lantern Rows.*"
-- assertVisible: "Recently added"
+# 1.2.0: the lists about listening wait until something was played, so the first songs are in full view.
+- runFlow:
+    when:
+      true: ${NEW_BUILD == 'yes'}
+    commands:
+      - assertNotVisible: "Recently added"
+      - assertVisible: "Play"
 - takeScreenshot: 02-library-songs
 - tapOn: "Albums"
 - extendedWaitUntil:
@@ -53,6 +59,15 @@ name: Songs copied in show up and play
 - tapOn:
     text: "Harbor Lights, .*"
     index: 0
+    waitToSettleTimeoutMs: 300
+# 1.2.0: the very first play says the music goes on with the phone locked. The line stays five seconds.
+- runFlow:
+    when:
+      true: ${NEW_BUILD == 'yes'}
+    commands:
+      - extendedWaitUntil:
+          visible: 'Cratebox keeps playing when you lock the phone or switch apps\.'
+          timeout: 15000
 - extendedWaitUntil:
     visible: "Now playing: Harbor Lights.*"
     timeout: 20000

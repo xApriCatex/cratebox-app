@@ -15,3 +15,20 @@ name: First run shows an empty crate
 - assertVisible: "Library"
 - assertVisible: "Playlists"
 - takeScreenshot: 01-empty-crate
+# 1.2.0: Files closed again with nothing chosen, and the screen says how to get music onto the phone. The version on the
+# App Store, which the upgrade run starts with, has no such words. run.sh fails if a new build did not get here.
+- runFlow:
+    when:
+      true: ${NEW_BUILD == 'yes'}
+    commands:
+      - tapOn: "Import from Files"
+      - extendedWaitUntil:
+          visible: "(Cancel|Close)"
+          timeout: 60000
+      - tapOn: "(Cancel|Close)"
+      - extendedWaitUntil:
+          visible: 'Nothing in Files to pick\?'
+          timeout: 20000
+      - assertVisible: "Your crate is empty"
+      - assertVisible: "Import from Files"
+      - takeScreenshot: 01b-nothing-picked

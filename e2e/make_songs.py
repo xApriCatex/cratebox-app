@@ -3,6 +3,7 @@ so the run checks Cratebox reads tags from the file, not only names. Nothing is 
 
     python3 make_songs.py <folder>      writes the songs into <folder> (the app's Documents), as a person copying
                                         music in from a computer would
+    python3 make_songs.py <folder> "Picker Song"     writes that one song there instead (a folder in Files, for the picker)
 """
 import math
 import struct
@@ -16,6 +17,11 @@ SONGS = [
     ('Tidewater/02 Saltmarsh Waltz.wav', 'Saltmarsh Waltz', 'Ostrel Quay', 'Tidewater', 392),
     ('Copper Kettle.wav', 'Copper Kettle', 'Brindle Fen', 'Lantern Rows', 440),
 ]
+# Songs that reach Cratebox another way: chosen in Files, or opened from another app.
+SINGLE = {
+    'Picker Song': ('Picker Song.wav', 'Picker Song', 'Brindle Fen', 'Lantern Rows', 494),
+    'Opened Song': ('Opened Song.wav', 'Opened Song', 'Brindle Fen', 'Lantern Rows', 523),
+}
 SECONDS = 40
 RATE = 8000
 
@@ -45,7 +51,7 @@ def write(path, title, artist, album, hz):
 
 def main():
     root = Path(sys.argv[1])
-    for rel, title, artist, album, hz in SONGS:
+    for rel, title, artist, album, hz in [SINGLE[n] for n in sys.argv[2:]] or SONGS:
         write(root / rel, title, artist, album, hz)
         print('Song made:', rel)
 

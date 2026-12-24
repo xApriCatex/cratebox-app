@@ -152,6 +152,20 @@ KEEP_Q1="select id, file, title, artist, album, track_no, duration, rating, play
 KEEP_Q2="select id, name, items from playlist order by id"
 snapshot() { python3 "$HERE/check_same.py" dump "$(db)" "$OUT/$1.json" --query "$KEEP_Q1" --query "$KEEP_Q2"; }
 same_as() { python3 "$HERE/check_same.py" same "$(db)" "$OUT/$1.json" --query "$KEEP_Q1" --query "$KEEP_Q2"; }
+# What the Files app shows as "On My iPhone": the shared folder of its own storage provider. It is there once Files has run.
+on_my_iphone() {
+  local P G T
+  for T in 1 2; do
+    for P in "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Containers/Shared/AppGroup"/*/.com.apple.mobile_container_manager.metadata.plist; do
+      G="$(/usr/libexec/PlistBuddy -c 'Print :MCMMetadataIdentifier' "$P" 2>/dev/null)"
+      if [ "$G" = group.com.apple.FileProvider.LocalStorage ]; then
+        mkdir -p "$(dirname "$P")/File Provider Storage" && echo "$(dirname "$P")/File Provider Storage"; return
+      fi
+    done
+    [ $T = 1 ] && { xcrun simctl launch "$UDID" com.apple.DocumentsApp >/dev/null 2>&1; sleep 10; xcrun simctl terminate "$UDID" com.apple.DocumentsApp >/dev/null 2>&1; }
+  done
+  return 1
+}
 PLAYLIST_SQL="select p.name, json_array_length(p.items), (select title from track where id = json_extract(p.items, '\$[0]')) from playlist p"
 # has_file <path inside the music folder> yes|no
 has_file() {
@@ -167,7 +181,7 @@ python3 "$HERE/scan_log.py" --selftest || { echo "ROBOT RUN FAILED: scan_log.py 
 
 # The flows, in order (APP-CHECKLIST 43ag): every one must exist and run, and a flow file not in this list fails
 # the run, so a deleted or added flow can never vanish or slip in silently.
-FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete"
+FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete 07-import-picker 08-rating"
 SONGS_SQL="select title, artist, album, playable, cast(round(duration) as int) from track order by title"
 FAILED=0
 for X in "$HERE"/flows/*.yaml; do
@@ -190,6 +204,8 @@ for F in $FLOWS; do
     echo "Installed now: $NOW_V"
     UPDATED=1
   fi
+  # Steps for what only the new version has: skipped while the upgrade run is still on the version from the App Store.
+  NEW_BUILD=yes; [ -n "$OLD_APP" ] && [ "$UPDATED" = 0 ] && NEW_BUILD=no
   FLOW="$HERE/flows/$F.yaml"
   echo "==== $F ===="
   if [ ! -f "$FLOW" ]; then echo "FAILED: flow $F.yaml is missing"; FAILED=1; continue; fi
@@ -205,9 +221,12 @@ for F in $FLOWS; do
     04-*) snapshot before-pro || FAILED=1 ;;
     05-*) snapshot before-restart || FAILED=1 ;;
     06a-*) snapshot before-delete-cancel || FAILED=1 ;;
+    07-*)
+      FILES="$(on_my_iphone)" && python3 "$HERE/make_songs.py" "$FILES" "Picker Song" ||
+        { echo "FAILED: no On My iPhone folder in this simulator, so the picker has nothing to show"; FAILED=1; continue; } ;;
   esac
   for FTRY in 1 2; do
-    maestro --device "$UDID" test "$FLOW" \
+    maestro --device "$UDID" test "$FLOW" -e NEW_BUILD=$NEW_BUILD \
       --test-output-dir="$OUT/$F" --debug-output="$OUT/$F/debug" --flatten-debug-output \
       --format=JUNIT --output="$OUT/$F.xml" 2>&1 | tee "$OUT/$F.console"
     CODE=${PIPESTATUS[0]}  # the console is kept: a driver that never starts leaves its words only there
@@ -254,6 +273,9 @@ for F in $FLOWS; do
   case "$F" in
     01-*)
       check_rows "holds no songs on a first run" "0|0;" "select (select count(*) from track), (select count(*) from playlist)" || { FAILED=1; break; }
+      if [ $NEW_BUILD = yes ] && ! find "$OUT/$F" -name '01b-nothing-picked.png' | grep -q .; then
+        echo "FAILED: the steps for the new version in $F did not run"; FAILED=1
+      fi
       # Three songs copied into Cratebox's folder, as a person copies music in from a computer.
       D="$(docs)" && [ -d "$D" ] || { echo "FAILED: no music folder in the app's data"; FAILED=1; break; }
       python3 "$HERE/make_songs.py" "$D" || { FAILED=1; break; } ;;
@@ -283,8 +305,25 @@ for F in $FLOWS; do
       has_file "Copper Kettle.wav" no || FAILED=1
       has_file "Tidewater/01 Harbor Lights.wav" yes || FAILED=1
       has_file "Tidewater/02 Saltmarsh Waltz.wav" yes || FAILED=1 ;;
+    07-*)
+      check_rows "lists the song chosen in Files, with its tags" "Picker Song|Brindle Fen|Lantern Rows|1|40;" \
+        "select title, artist, album, playable, cast(round(duration) as int) from track where title = 'Picker Song'" || FAILED=1
+      has_file "Picker Song.wav" yes || FAILED=1
+      if [ -f "$FILES/Picker Song.wav" ]; then echo "File: the original is still in Files (ok)"
+      else echo "FAILED: the original in Files is gone"; FAILED=1; fi ;;
+    08-*)
+      check_rows "counted two songs or more as listened to" "1;" "select sum(plays) >= 2 from track" || FAILED=1
+      check_rows "noted exactly one ask for a rating" "1;" "select value from setting where key = 'rateAsked'" || FAILED=1 ;;
   esac
 done
+# A song opened in Cratebox from Files, where it lies. Whether iOS lets the app read such a file is not known: this only
+# prints what happened (and keeps a picture), it never fails the run.
+if FILES="$(on_my_iphone)" && python3 "$HERE/make_songs.py" "$FILES" "Opened Song" &&
+   xcrun simctl openurl "$UDID" "file://${FILES// /%20}/Opened%20Song.wav" 2>&1; then
+  sleep 12
+  xcrun simctl io "$UDID" screenshot "$OUT/30-opened-from-files.png" >/dev/null 2>&1 || true
+  echo "PROBE, a song opened from Files: $(sqlite3 -readonly "$(db)" "select case count(*) when 0 then 'NOT in the library, see 30-opened-from-files.png' else 'in the library' end from track where title = 'Opened Song'" 2>&1)"
+else echo "PROBE, a song opened from Files: could not be tried on this simulator"; fi
 
 # APP-CHECKLIST 43ai/43an: the app's own log never holds what the user typed (the playlist name). A log that could
 # not be collected, or is empty, proves nothing: it fails.
