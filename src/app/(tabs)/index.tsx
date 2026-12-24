@@ -5,7 +5,7 @@ import { AccessibilityInfo, AppState, FlatList, Platform, Pressable, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Art, Icon, IconButton, PlayShuffle, runImport, SongList, useFilesWait, useNothingPicked } from '@/components/music';
-import { Button, HEADING_MAX, Muted, Segmented } from '@/components/ui';
+import { Button, HEADING_MAX, Muted, Segmented, useBigText } from '@/components/ui';
 import { useScanProgress } from '@/lib/importer';
 import { albums, artists, fmtCount, folders, sortSongs } from '@/lib/library';
 import { useNow } from '@/lib/player';
@@ -22,6 +22,7 @@ function Header({ view, setView, tiles }: { view: View_; setView: (v: View_) => 
   const { tracks } = useData();
   const scan = useScanProgress();
   const waiting = useFilesWait();
+  const big = useBigText();
   // VoiceOver ignores live regions, so the start and end of a scan, and any scan error, are spoken on iOS.
   const wasBusy = useRef(scan.busy);
   useEffect(() => {
@@ -50,9 +51,10 @@ function Header({ view, setView, tiles }: { view: View_; setView: (v: View_) => 
             {([['recent', 'Recently added', 'clock'], ['most', 'Most played', 'chart.bar'], ['played', 'Recently played', 'arrow.counterclockwise'],
               ['forgotten', 'Forgotten favourites', 'star'], ['never', 'Never played', 'music.note']] as const).map(([k, label, icon]) => (
               <Pressable key={k} onPress={() => router.push({ pathname: '/list/[kind]', params: { kind: k } })} accessibilityRole="button" accessibilityLabel={label}
-                style={({ pressed }) => [st.shortcut, pressed && { opacity: 0.7 }]}>
+                style={({ pressed }) => [st.shortcut, big && { flexBasis: '45%' }, pressed && { opacity: 0.7 }]}>
                 <Icon name={icon} size={18} color={c.accent} />
-                <Text style={st.shortcutText} numberOfLines={2}>{label}</Text>
+                {/* Three to a row cut "Recently" in half at large text: two to a row then, and all the words. */}
+                <Text style={st.shortcutText} numberOfLines={big ? undefined : 2} maxFontSizeMultiplier={2}>{label}</Text>
               </Pressable>
             ))}
           </View> : null}

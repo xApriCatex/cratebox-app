@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- a fake's own parts are loaded inside it */
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useEffect } from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, Dimensions, StyleSheet } from 'react-native';
 
 import Library from '../../app/(tabs)/index';
 import { KEEPS_PLAYING, runImport } from '../../components/music';
@@ -129,6 +129,19 @@ test('someone who has listened before (an update) sees the lists at once', async
   store.applyScan([T('a', { plays: 3, lastPlayed: 5 })], []);
   await open();
   expect(screen.getByLabelText('Recently added')).toBeTruthy();
+});
+
+test('at large text the lists stand two to a row with all their words, never "Recen tly …"', async () => {
+  const at = async (fontScale: number) => {
+    const window = { width: 375, height: 667, scale: 2, fontScale };
+    await act(async () => { Dimensions.set({ window, screen: window }); });
+    const tile = screen.getByLabelText('Recently added'), words = screen.getByText('Recently added');
+    return { basis: StyleSheet.flatten(tile.props.style).flexBasis, lines: words.props.numberOfLines };
+  };
+  store.applyScan([T('a', { plays: 3, lastPlayed: 5 })], []);
+  await open();
+  expect(await at(2)).toEqual({ basis: '45%', lines: undefined });
+  expect(await at(1)).toEqual({ basis: '30%', lines: 2 });
 });
 
 test.each<[string, () => Promise<unknown>]>([
