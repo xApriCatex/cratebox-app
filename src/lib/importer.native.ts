@@ -322,8 +322,9 @@ export function tidyCovers(after: ScanOutcome = 'ok') {
 /**
  * What the Files picker lets people choose, as MIME types: the only names its iOS side reads (FilePickingUtils.swift).
  * "audio/*" becomes Apple's own "any audio", which covers every format Cratebox plays; an .mp4 counts as a film there, so
- * it is named too. Until 1.1.1 this list held Apple's type names ("public.audio"): read as MIME types, iOS knows none of
- * them and answers with a made-up type that no real file has, which leaves the songs in the picker greyed out.
+ * it is named too. The robot run asks iOS itself about every format in PLAYABLE (e2e/picker_types.swift). Until 1.1.1 this
+ * list held Apple's type names ("public.audio"): no valid MIME types, so iOS gives nothing for them, and Expo then lets
+ * every file be chosen, booklets and pictures too.
  */
 export const PICK_TYPES = ['audio/*', 'video/mp4'];
 export const PICKER_FAILED = "The Files app couldn't open just now. Nothing was added. Try again in a moment.";

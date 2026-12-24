@@ -181,18 +181,27 @@ has_file() {
 python3 "$HERE/check_same.py" --selftest || { echo "ROBOT RUN FAILED: check_same.py misjudged its samples"; exit 1; }
 python3 "$HERE/scan_log.py" --selftest || { echo "ROBOT RUN FAILED: scan_log.py misjudged its samples"; exit 1; }
 
-# What iOS makes of the types the Files window is asked for: the list of 1.1.1, then the one in the code now. Only printed.
-PICK_NOW="$(sed -n "s/^export const PICK_TYPES = \[\(.*\)\];.*/\1/p" "$HERE/../src/lib/importer.native.ts" | tr -d "' ")"
-PROBE_BIN="$(mktemp -d)/picker_types"
-if xcrun --sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios17.0-simulator" "$HERE/picker_types.swift" -o "$PROBE_BIN" 2>"$OUT/picker-types-build.txt"; then
-  xcrun simctl spawn "$UDID" "$PROBE_BIN" "public.audio,public.mp3,public.mpeg-4-audio,com.apple.m4a-audio,org.xiph.flac,com.microsoft.waveform-audio,public.aiff-audio" "$PICK_NOW" 2>&1 || true
-else echo "PROBE, Files types: could not be built"; head -5 "$OUT/picker-types-build.txt"; fi
-
 # The flows, in order (APP-CHECKLIST 43ag): every one must exist and run, and a flow file not in this list fails
 # the run, so a deleted or added flow can never vanish or slip in silently.
 FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete 07-import-picker 08-rating 09-first-visit"
 SONGS_SQL="select title, artist, album, playable, cast(round(duration) as int) from track order by title"
 FAILED=0
+# Every kind of file the app plays must be free to choose in the Files window. iOS itself is asked, with the lists read from the
+# code. First, only shown: what the list of 1.1.1 came to.
+code_list() { sed -n "s/^export const $2 = \[\(.*\)\].*;\$/\1/p" "$HERE/../src/lib/$1" | tr -d "' "; }
+PROBE="$(mktemp -d)/picker_types"
+PICKS="$(code_list importer.native.ts PICK_TYPES)"; PLAYS="$(code_list formats.ts PLAYABLE)"
+if [ -z "$PICKS" ] || [ -z "$PLAYS" ]; then echo "FAILED: the lists for the check of the Files window could not be read from the code"; FAILED=1
+elif xcrun --sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios17.0-simulator" "$HERE/picker_types.swift" -o "$PROBE" 2> "$OUT/picker-types-build.txt"; then
+  # A check that lets everything through proves nothing (43ad): asked for FLAC only, an MP3 has to come out as greyed out.
+  if xcrun simctl spawn "$UDID" "$PROBE" "audio/flac" "mp3" > "$OUT/picker-types-sample.txt" 2>&1; then echo "FAILED: the check of the Files window passes a song that is greyed out"; FAILED=1; fi
+  echo "==== the Files window, as 1.1.1 asked for it (shown only) ===="
+  xcrun simctl spawn "$UDID" "$PROBE" "public.audio,public.mp3,public.mpeg-4-audio,com.apple.m4a-audio,org.xiph.flac,com.microsoft.waveform-audio,public.aiff-audio" "$PLAYS" 2>&1
+  echo "==== the Files window, as the app asks for it now ===="
+  xcrun simctl spawn "$UDID" "$PROBE" "$PICKS" "$PLAYS" "$(code_list formats.ts UNPLAYABLE),$(code_list formats.ts PROTECTED)" \
+    "$(python3 -c "import json, sys; print(','.join(json.load(open(sys.argv[1]))['expo']['ios']['infoPlist']['CFBundleDocumentTypes'][0]['LSItemContentTypes']))" "$HERE/../app.json")" 2>&1 ||
+    { echo "FAILED: the Files window greys out songs the app can play"; FAILED=1; }
+else echo "FAILED: the check of the Files window could not be built"; head -5 "$OUT/picker-types-build.txt"; FAILED=1; fi
 for X in "$HERE"/flows/*.yaml; do
   case " $FLOWS " in *" $(basename "$X" .yaml) "*) ;; *) echo "FAILED: flow $(basename "$X") is not in the list in run.sh"; FAILED=1 ;; esac
 done

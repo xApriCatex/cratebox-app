@@ -1,7 +1,6 @@
 # The Import button, all the way: Files opens, a song kept on the iPhone can be chosen there, and it lands in the library.
-# Until 1.1.1 no robot ever used the picker, and the list of types it was given named none that iOS knows (songs greyed
-# out). run.sh puts "Picker Song.wav" in Files under On My iPhone first, and afterwards checks the database, the copy in
-# Cratebox's folder and that the original is still where it was.
+# Until 1.1.1 no robot ever used the picker. run.sh puts "Picker Song.wav" in Files under On My iPhone first, and afterwards
+# checks the database, the copy in Cratebox's folder and that the original is still where it was.
 appId: app.cratebox
 name: Import a song with the Files picker
 ---

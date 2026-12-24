@@ -509,7 +509,7 @@ test('43hk: a cancelled cloud copy cannot publish over a retry', async () => {
 
 // ---- the first five minutes (2026-12-24): the picker and songs opened from another app ----
 
-test('the picker is asked for types iOS knows, as MIME types: Apple type names there grey every song out', async () => {
+test('the picker is asked for types iOS knows, as MIME types: Apple type names there are not read at all', async () => {
   await importFromFiles();
   expect(mockPicker.asked).toEqual({ multipleFiles: true, mimeTypes: PICK_TYPES });
   // expo-file-system's own iOS code: these wildcards it maps itself, anything else goes to UTType(mimeType:).
