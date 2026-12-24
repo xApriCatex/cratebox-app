@@ -1,9 +1,10 @@
 # In Apple's Files window, already open: find "Picker Song.wav" (run.sh put it under On My iPhone) and choose it.
 appId: app.cratebox
 ---
+# The window is a program of Apple's that has to start first: 63 seconds on a slow Mac (run 51534661864).
 - extendedWaitUntil:
     visible: "(Cancel|Close)"
-    timeout: 60000
+    timeout: 180000
 # Files opens on Recents or on the last folder: go to On My iPhone when the song is not in view.
 - runFlow:
     when:

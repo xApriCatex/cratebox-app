@@ -23,13 +23,16 @@ name: Two songs played, then back on the Library
     visible: "Saltmarsh Waltz"
     timeout: 180000
 - tapOn: "Close"
+# On a slow Mac the prompt can be up before the robot has looked: with it open, nothing of the Library can be seen
+# (run 51534661864, second try).
 - extendedWaitUntil:
-    visible: "Library"
+    visible: "(Library|Not Now)"
     timeout: 20000
-# The Library settles for a second and a half before the ask.
+# The Library settles for a second and a half before the ask. The prompt is a program of Apple's that has to start first:
+# 28 seconds in that run's first try, and until it is there the robot sees no app at all.
 - extendedWaitUntil:
     visible: "Not Now"
-    timeout: 10000
+    timeout: 90000
     optional: true
 - takeScreenshot: 22-rating-moment
 - runFlow:
@@ -39,6 +42,6 @@ name: Two songs played, then back on the Library
       - tapOn: "Not Now"
 - extendedWaitUntil:
     visible: "Recently added"
-    timeout: 20000
+    timeout: 60000
 - assertVisible: "Most played"
 - takeScreenshot: 23-library-after-listening

@@ -24,7 +24,7 @@ name: First run shows an empty crate
       - tapOn: "Import from Files"
       - extendedWaitUntil:
           visible: "(Cancel|Close)"
-          timeout: 60000
+          timeout: 180000  # Apple's window took 63 seconds to start on a slow Mac (run 51534661864)
       - tapOn: "(Cancel|Close)"
       - extendedWaitUntil:
           visible: 'Nothing in Files to pick\?'
