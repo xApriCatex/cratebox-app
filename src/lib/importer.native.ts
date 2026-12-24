@@ -94,6 +94,8 @@ async function readRow(file: File, path: string, base: Partial<Track>): Promise<
   } as Track;
 }
 
+/** The name each song got as it left the Inbox in this run of the app, by the name it had there (the one iOS opens it with). */
+const leftInbox = new Map<string, string>();
 /**
  * Moves the songs iOS left in Documents/Inbox ("Open in Cratebox") into the music folder. Anything else there (a
  * booklet PDF, a picture) is left exactly where it is: the app never deletes a file it was not asked to delete.
@@ -106,8 +108,8 @@ async function emptyInbox(): Promise<number> {
   for (const item of inbox.list()) {
     if (!(item instanceof File)) continue;
     if (kindOf(item.name) === 'not-audio') continue;
-    const name = freeName(safeName(item.name), taken);
-    try { await item.move(new File(music(), name)); taken.push(name); moved++; } catch (e) { console.warn('inbox', e); }
+    const was = item.name.normalize('NFC'), name = freeName(safeName(item.name), taken);
+    try { await item.move(new File(music(), name)); taken.push(name); leftInbox.set(was, name); moved++; } catch (e) { console.warn('inbox', e); }
   }
   return moved;
 }
@@ -358,6 +360,8 @@ export type ImportResult = { picked: number; added: number; files: string[]; lis
 const nothing = (picked = 0): ImportResult => ({ picked, added: 0, files: [], listed: 0, skipped: [], cantPlay: [], outcome: 'ok' });
 /** How many of these files the library lists right now: each copied file counts only once it is really there. */
 export const listedCount = (files: readonly string[]) => { const have = new Set(getData().tracks.map(t => t.file)); return files.filter(f => have.has(f)).length; };
+/** Which of these files the library lists as songs the iPhone can't play. From its own rows: a name can say MP3 and be wrong. */
+export const unplayableOf = (files: readonly string[]) => { const those = new Set(files); return getData().tracks.filter(t => !t.playable && those.has(t.file)).map(t => t.file); };
 /** The Files app picker. Picked songs are copied into Cratebox's own folder (the original stays where it was), then scanned. */
 export async function importFromFiles(cancelled = () => false): Promise<ImportResult> {
   const picked = await pickAudio();
@@ -387,30 +391,38 @@ function insideOwn(uri: string): string | null {
 }
 
 export const NOT_FROM_THERE = "couldn't be read from where it is. Tap + on the Library and pick it in Files instead";
+const NOT_AUDIO = 'not an audio file';
+const NOT_FOUND = "couldn't be found any more. Open it again from where you had it";
+const IN_INBOX = "couldn't be taken in just now. Cratebox tries again each time you open it";
+const NOT_LISTED = "is in Cratebox's folder, but the library couldn't take it in just now. Cratebox tries again each time you open it";
 
 /**
  * Songs opened in Cratebox from another app or the Files app. iOS leaves a copy in Documents/Inbox, which the scan moves
  * in, or gives the address of the file where it lies, which is copied like a picked one (the original stays). iOS may
  * refuse to let that one be read: then the person is told to use the picker, which can always read it. A song already in
- * Cratebox's own folder is left as it is.
+ * Cratebox's own folder is left as it is: neither added nor skipped when the library lists it, skipped with the reason
+ * when it doesn't.
  */
 export async function importOpened(uris: readonly string[]): Promise<ImportResult> {
-  const own = uris.map(insideOwn);
-  const inbox = uris.filter((_, i) => /^inbox\//i.test(own[i] ?? ''));
-  const outside = uris.filter((_, i) => own[i] === null);
-  const r = outside.length ? await copyIn(outside.map(u => new File(u)), () => false, NOT_FROM_THERE)
-    : { ...nothing(), outcome: await scan() };
-  for (const f of inbox.map(u => new File(u))) {
-    if (kindOf(f.name) === 'not-audio') r.skipped.push(`${f.name}: not an audio file`);
-    // Out of the Inbox means taken in, by this scan or by the one that ran as the app opened.
-    else if (f.exists || r.outcome !== 'ok') r.skipped.push(`${f.name}: couldn't be taken in just now. Cratebox tries again each time you open it`);
+  const opened = uris.map(u => ({ file: new File(u), own: insideOwn(u) }));
+  const outside = opened.filter(o => o.own === null).map(o => o.file);
+  const r = outside.length ? await copyIn(outside, () => false, NOT_FROM_THERE) : { ...nothing(), outcome: await scan() };
+  for (const { file, own } of opened) {
+    if (own === null) continue;
+    const inInbox = /^inbox\/(.+)$/i.exec(own)?.[1];
+    if (inInbox === undefined && listedCount([own])) continue; // already in the library
+    let why: string;
+    if (kindOf(file.name) === 'not-audio') why = NOT_AUDIO;
+    else if (file.exists) why = inInbox === undefined ? NOT_LISTED : IN_INBOX;
     else {
-      r.added++;
-      r.listed++;
-      if (kindOf(f.name) !== 'playable') r.cantPlay.push(f.name);
+      // Out of the Inbox, by this scan or by the one that ran as the app opened: followed to the name it has now.
+      const now = inInbox === undefined ? undefined : leftInbox.get(inInbox);
+      if (now !== undefined && new File(music(), now).exists) { r.files.push(now); continue; }
+      why = NOT_FOUND;
     }
+    r.skipped.push(`${file.name}: ${why}`);
   }
-  return { ...r, picked: uris.length };
+  return { ...r, picked: uris.length, added: r.files.length, listed: listedCount(r.files), cantPlay: unplayableOf(r.files) };
 }
 
 async function copyIn(result: File[], cancelled: () => boolean, failed = "couldn't be copied (the phone may be full)"): Promise<ImportResult> {
@@ -431,7 +443,7 @@ async function copyIn(result: File[], cancelled: () => boolean, failed = "couldn
   try {
     for (const f of result) {
       if (cancelled()) break;
-      if (kindOf(f.name) === 'not-audio') { skipped.push(`${f.name}: not an audio file`); continue; }
+      if (kindOf(f.name) === 'not-audio') { skipped.push(`${f.name}: ${NOT_AUDIO}`); continue; }
       const name = freeName(safeName(f.name), taken);
       const part = new File(incoming, name);
       try {
@@ -452,9 +464,7 @@ async function copyIn(result: File[], cancelled: () => boolean, failed = "couldn
   }
   // A copied file the library couldn't take in is not "added": the screen says so and offers to try again.
   const outcome = cancelled() && !added ? 'ok' : await scan();
-  const there = new Set(files);
-  const cantPlay = getData().tracks.filter(t => !t.playable && there.has(t.file)).map(t => t.file);
-  return { picked: result.length, added, files, listed: listedCount(files), skipped, cantPlay, outcome };
+  return { picked: result.length, added, files, listed: listedCount(files), skipped, cantPlay: unplayableOf(files), outcome };
 }
 
 /** How a delete went: 'changed' means nothing was deleted, because the file is no longer the one the user confirmed. */

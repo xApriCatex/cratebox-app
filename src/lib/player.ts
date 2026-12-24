@@ -11,6 +11,8 @@ let now: Now = { id: null, playing: false, time: 0, duration: 0, sleepAt: null, 
 const listeners = new Set<() => void>();
 const setNow = (n: Partial<Now>) => { now = { ...now, ...n }; listeners.forEach(l => l()); };
 export const useNow = () => useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l); }; }, () => now, () => now);
+/** Every change of what is playing, outside a screen; returns how to stop. */
+export const watchNow = (l: (now: Now) => void) => { const run = () => l(now); listeners.add(run); return () => { listeners.delete(run); }; };
 
 const queue = (): Q.Queue => getData().settings.queue ?? Q.EMPTY;
 const apply = (q: Q.Queue): boolean => { setSetting('queue', q); setNow({ id: Q.current(q) }); return true; };

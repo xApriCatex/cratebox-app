@@ -24,6 +24,8 @@ function setNow(n: Partial<Now>) {
   listeners.forEach(l => l());
 }
 export const useNow = () => useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l); }; }, () => now, () => now);
+/** Every change of what is playing, outside a screen; returns how to stop. */
+export const watchNow = (l: (now: Now) => void) => { const run = () => l(now); listeners.add(run); return () => { listeners.delete(run); }; };
 
 // ---- the native side ----
 let pl: AudioPlaylist | null = null;

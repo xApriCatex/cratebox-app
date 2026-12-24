@@ -33,4 +33,5 @@ async function bringIn(uris: string[]): Promise<void> {
     if (r.added || r.skipped.length) await tellImport(r);
     else setFlash(uris.length === 1 ? 'That song is already in your library.' : 'Those songs are already in your library.');
   } catch (e) { notify(uris.length === 1 ? "Couldn't add that song" : "Couldn't add those songs", errorWords(e)); }
+  finally { noteTrouble(); } // a song can have counted while this one was copied
 }

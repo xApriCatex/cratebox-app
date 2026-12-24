@@ -12,6 +12,7 @@ export type ScanOutcome = 'ok' | 'failed' | 'unreadable';
 export type ImportResult = { picked: number; added: number; files: string[]; listed: number; skipped: string[]; cantPlay: string[]; outcome: ScanOutcome };
 const nothing: ImportResult = { picked: 0, added: 0, files: [], listed: 0, skipped: [], cantPlay: [], outcome: 'ok' };
 export const listedCount = (_files: readonly string[]) => 0;
+export const unplayableOf = (_files: readonly string[]): string[] => [];
 export type DeleteOutcome = ScanOutcome | 'changed' | 'retry';
 export const importFromFiles = async (_cancelled?: () => boolean): Promise<ImportResult> => nothing;
 export const importOpened = async (_uris: readonly string[]): Promise<ImportResult> => nothing;

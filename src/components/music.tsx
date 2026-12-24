@@ -10,7 +10,7 @@ import { attempt } from '@/components/attempt';
 import { ask, confirm, menu, type MenuItem, notify } from '@/components/confirm';
 import { blankCover, coverSeed } from '@/lib/blank-cover';
 import { importWords } from '@/lib/import-words';
-import { coverUri, deleteSongFile, fileVersion, importFromFiles, type ImportResult, listedCount, scan } from '@/lib/importer';
+import { coverUri, deleteSongFile, fileVersion, importFromFiles, type ImportResult, listedCount, scan, unplayableOf } from '@/lib/importer';
 import { albums, artistOf, fmtTime, folderOf, formatOf, type Track, UNKNOWN_ALBUM } from '@/lib/library';
 import * as P from '@/lib/player';
 import { noteTrouble } from '@/lib/rate';
@@ -142,6 +142,9 @@ function subscribeFiles(fn: () => void) {
 }
 export const useFilesWait = () => useSyncExternalStore(subscribeFiles, () => filesWait?.kind, () => undefined);
 function showWait(next: typeof filesWait) {
+  // Bringing music in is its own errand: a rating waits for the next song. Also as it ends (or is given up), before any
+  // screen hears of it: a song can have counted while Files was open.
+  if (filesWait?.kind === 'music' || next?.kind === 'music') noteTrouble();
   filesWait = next;
   filesListeners.forEach(fn => fn());
 }
@@ -166,23 +169,28 @@ function setNothingPicked(next: boolean) {
 export async function tellImport(r: ImportResult): Promise<void> {
   const { title, detail } = importWords(r);
   // Copied but not yet in the library (it couldn't be read or saved just now): never reported as added. Each file
-  // counts only once the library really lists it, after the retry too.
-  if (r.added && (r.outcome !== 'ok' || r.listed < r.added)) {
+  // counts only once the library really lists it, however the scan ended, and after the retry too.
+  if (r.listed < r.added) {
     const n = `${r.added} ${r.added === 1 ? 'song' : 'songs'}`;
     const retry = await confirm(`Copied ${n}, not listed yet`, `The ${r.added === 1 ? 'file is' : 'files are'} safely in Cratebox's folder, but the library couldn't take ${r.added === 1 ? 'it' : r.listed ? `${r.added - r.listed} of them` : 'them'} in just now.${detail ? `\n\n${detail}` : ''}`, 'Try again');
     if (!retry) return;
-    const again = await scan();
+    await scan();
     const listed = listedCount(r.files);
-    setFlash(again === 'ok' && listed === r.added ? `Added ${n}` : listed
-      ? `Added ${listed} of ${r.added}. Cratebox tries the rest again each time you open it.`
-      : "Still couldn't update the library. Cratebox tries again each time you open it.");
+    if (!listed) { setFlash("Still couldn't update the library. Cratebox tries again each time you open it."); return; }
+    // The other files' reasons were in the question above; what won't play is known only now.
+    const now = importWords({ added: listed, skipped: [], cantPlay: unplayableOf(r.files) });
+    const rest = 'Cratebox tries the rest again each time you open it.';
+    if (listed < r.added) {
+      if (now.detail) notify(`Added ${listed} of ${r.added}`, `${now.detail}\n\n${rest}`);
+      else setFlash(`Added ${listed} of ${r.added}. ${rest}`);
+    } else if (now.detail) notify(now.title, now.detail);
+    else setFlash(`${now.title}.`);
   } else if (detail) notify(title, detail);
   else setFlash(`${title}.`);
 }
 
 /** The Import button: the Files picker, then what came in. */
 export const runImport = () => withFiles('music', async cancelled => {
-  noteTrouble(); // bringing music in is its own errand: a rating waits for the next song
   try {
     const r = await importFromFiles(cancelled);
     if (cancelled()) return;
@@ -193,10 +201,19 @@ export const runImport = () => withFiles('music', async cancelled => {
 });
 
 export const KEEPS_PLAYING = 'Cratebox keeps playing when you lock the phone or switch apps.';
+/** From the very first play until sound is heard, how to stop listening for it. A song that never starts is no first play:
+ *  the line then waits for the next one that does. */
+let untilHeard: (() => void) | null = null;
 /** Plays from a list; `start` says how. The very first time, one line tells what can't be seen: the music goes on. */
 function playFrom(start: () => void) {
   const first = !getData().settings.queue;
-  if (attempt(start, "Couldn't play") && first && (getData().settings.queue?.at ?? -1) >= 0) setFlash(KEEPS_PLAYING);
+  if (!attempt(start, "Couldn't play") || !first || (getData().settings.queue?.at ?? -1) < 0) return;
+  untilHeard ??= P.watchNow(now => {
+    if (!now.playing || now.time <= 0) return;
+    untilHeard?.();
+    untilHeard = null;
+    setFlash(KEEPS_PLAYING);
+  });
 }
 
 /** Asks for a name and makes a playlist; `then` gets its id. */
