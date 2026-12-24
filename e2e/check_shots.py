@@ -19,7 +19,8 @@ EXPECTED = ['01-empty-crate', '02-library-songs', '03-library-albums', '04-album
             '06-now-playing', '07-pro-from-sleep', '08-song-menu', '09-playlists', '10-playlist', '11-settings',
             '12-pro', '13-pro-after-buy', '14-pro-after-restore', '15-library-after-restart',
             '16-playlists-after-restart', '17-delete-question', '18-delete-cancelled', '19-after-delete',
-            '20-files-picker', '21-library-after-import', '22-rating-moment', '23-library-after-listening']
+            '20-files-picker', '21-library-after-import', '22-rating-moment', '23-library-after-listening',
+            '24-first-visit-song', '25-first-visit-playing']
 
 
 def ink(path):

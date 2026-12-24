@@ -1,0 +1,43 @@
+# One whole first visit, on an app with nothing in it: the big button, a song chosen in the real Files window, and that
+# same song tapped and heard. run.sh then checks the library holds that one song, that it is the one in the player, and
+# that the app counted it as listened to, which takes 20 seconds of its clock really moving.
+appId: app.cratebox
+name: First visit, a song chosen in Files and played
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible: "Your crate is empty"
+    timeout: 120000
+- tapOn: "Import from Files"
+- runFlow: ../sub/pick-song.yaml
+- tapOn: "Picker Song.*"
+- tapOn: "Open"
+# Artist and album are read from inside the file, so this row can only be the library's own.
+- extendedWaitUntil:
+    visible: "Picker Song, Brindle Fen · Lantern Rows.*"
+    timeout: 60000
+- assertNotVisible: "Your crate is empty"
+- takeScreenshot: 24-first-visit-song
+- tapOn:
+    text: "Picker Song, Brindle Fen · Lantern Rows.*"
+    waitToSettleTimeoutMs: 300
+# The very first play: the line comes once sound has started, and stays five seconds.
+- extendedWaitUntil:
+    visible: 'Cratebox keeps playing when you lock the phone or switch apps\.'
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Now playing: Picker Song, Brindle Fen"
+    timeout: 20000
+- tapOn: "Now playing: Picker Song, Brindle Fen"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 20000
+- assertVisible: "Lantern Rows"
+- takeScreenshot: 25-first-visit-playing
+# It plays on: the song is 40 seconds long, and its place on the bar has to pass the middle by itself.
+- extendedWaitUntil:
+    visible: "0:(2[3-9]|3[0-9]|40) of 0:40"
+    timeout: 60000
+- assertNotVisible: "This song won't play.*"

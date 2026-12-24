@@ -11,23 +11,7 @@ name: Import a song with the Files picker
     timeout: 60000
 - assertNotVisible: "Picker Song.*"
 - tapOn: "Import music from Files"
-- extendedWaitUntil:
-    visible: "(Cancel|Close)"
-    timeout: 60000
-# Files opens on Recents or on the last folder: go to On My iPhone when the song is not in view.
-- runFlow:
-    when:
-      notVisible: "Picker Song.*"
-    commands:
-      - tapOn:
-          text: "Browse"
-          optional: true
-      - tapOn:
-          text: "On My iPhone"
-          optional: true
-- extendedWaitUntil:
-    visible: "Picker Song.*"
-    timeout: 60000
+- runFlow: ../sub/pick-song.yaml
 - takeScreenshot: 20-files-picker
 - tapOn: "Picker Song.*"
 - tapOn: "Open"

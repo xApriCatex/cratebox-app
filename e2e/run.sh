@@ -167,6 +167,8 @@ on_my_iphone() {
   return 1
 }
 PLAYLIST_SQL="select p.name, json_array_length(p.items), (select title from track where id = json_extract(p.items, '\$[0]')) from playlist p"
+# The song at the player's place in the queue, and how often it was listened to.
+PLAYER_SQL="select title, plays from track where id = (select json_extract(value, '\$.order[' || json_extract(value, '\$.at') || ']') from setting where key = 'queue')"
 # has_file <path inside the music folder> yes|no
 has_file() {
   local D; D="$(docs)" || { echo "FAILED: no music folder"; return 1; }
@@ -179,9 +181,16 @@ has_file() {
 python3 "$HERE/check_same.py" --selftest || { echo "ROBOT RUN FAILED: check_same.py misjudged its samples"; exit 1; }
 python3 "$HERE/scan_log.py" --selftest || { echo "ROBOT RUN FAILED: scan_log.py misjudged its samples"; exit 1; }
 
+# What iOS makes of the types the Files window is asked for: the list of 1.1.1, then the one in the code now. Only printed.
+PICK_NOW="$(sed -n "s/^export const PICK_TYPES = \[\(.*\)\];.*/\1/p" "$HERE/../src/lib/importer.native.ts" | tr -d "' ")"
+PROBE_BIN="$(mktemp -d)/picker_types"
+if xcrun --sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios17.0-simulator" "$HERE/picker_types.swift" -o "$PROBE_BIN" 2>"$OUT/picker-types-build.txt"; then
+  xcrun simctl spawn "$UDID" "$PROBE_BIN" "public.audio,public.mp3,public.mpeg-4-audio,com.apple.m4a-audio,org.xiph.flac,com.microsoft.waveform-audio,public.aiff-audio" "$PICK_NOW" 2>&1 || true
+else echo "PROBE, Files types: could not be built"; head -5 "$OUT/picker-types-build.txt"; fi
+
 # The flows, in order (APP-CHECKLIST 43ag): every one must exist and run, and a flow file not in this list fails
 # the run, so a deleted or added flow can never vanish or slip in silently.
-FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete 07-import-picker 08-rating"
+FLOWS="01-first-run 02-library-and-play 03-playlist 04-pro-locked 05-relaunch 06a-delete-cancel 06-delete 07-import-picker 08-rating 09-first-visit"
 SONGS_SQL="select title, artist, album, playable, cast(round(duration) as int) from track order by title"
 FAILED=0
 for X in "$HERE"/flows/*.yaml; do
@@ -221,7 +230,7 @@ for F in $FLOWS; do
     04-*) snapshot before-pro || FAILED=1 ;;
     05-*) snapshot before-restart || FAILED=1 ;;
     06a-*) snapshot before-delete-cancel || FAILED=1 ;;
-    07-*)
+    07-*|09-*)
       FILES="$(on_my_iphone)" && python3 "$HERE/make_songs.py" "$FILES" "Picker Song" ||
         { echo "FAILED: no On My iPhone folder in this simulator, so the picker has nothing to show"; FAILED=1; continue; } ;;
   esac
@@ -314,6 +323,13 @@ for F in $FLOWS; do
     08-*)
       check_rows "counted two songs or more as listened to" "1;" "select sum(plays) >= 2 from track" || FAILED=1
       check_rows "noted exactly one ask for a rating" "1;" "select value from setting where key = 'rateAsked'" || FAILED=1 ;;
+    09-*)
+      check_rows "holds only the song chosen in Files, with its tags" "Picker Song|Brindle Fen|Lantern Rows|1|40;" "$SONGS_SQL" || FAILED=1
+      # Counted after half the song: 20 seconds in which the player's own clock really moved.
+      check_rows "has that same song in the player, listened to once" "Picker Song|1;" "$PLAYER_SQL" || FAILED=1
+      has_file "Picker Song.wav" yes || FAILED=1
+      if [ -f "$FILES/Picker Song.wav" ]; then echo "File: the original is still in Files (ok)"
+      else echo "FAILED: the original in Files is gone"; FAILED=1; fi ;;
   esac
 done
 # A song opened in Cratebox from Files, where it lies. Whether iOS lets the app read such a file is not known: this only
