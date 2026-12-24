@@ -34,6 +34,16 @@ test('the person lands on the Library, the song is brought in, and what came of 
   expect(noteTrouble).toHaveBeenCalled(); // no rating prompt over it
 });
 
+test('a song that counted while the opened one was copied brings no rating prompt up either: the moment ends with the import', async () => {
+  for (const answer of [async () => ({ ...none, added: 1, listed: 1 }), async () => { throw new AppError('No room.'); }]) {
+    mockOpened.answer = () => { (noteTrouble as jest.Mock).mockClear(); return answer(); }; // from here on only the end counts
+    open(at('My%20Song.mp3'));
+    await wait(1000);
+    expect(noteTrouble).toHaveBeenCalled();
+    await wait(6000);
+  }
+});
+
 test('any other address is left to the router', async () => {
   for (const p of ['/', '/settings', 'cratebox:///now', 'https://example.com/file:x']) expect(open(p)).toBe(p);
   await wait(1000);

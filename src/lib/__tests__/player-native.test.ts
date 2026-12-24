@@ -80,6 +80,21 @@ test('half a song listened to is noted for the rating prompt, once; a play that 
   expect(mockStore.noted).toBe(1);
 });
 
+test('a song counts as sounding once its clock moves while it plays, not while it is asked for or loading', () => {
+  const heard: boolean[] = [];
+  const stop = P.watchNow(n => { heard.push(n.playing && n.time > 0); });
+  P.playList(['b', 'c'], 0);
+  tick({ playing: false, isLoaded: false, isBuffering: true });
+  tick({ playing: false, currentTime: 0 });
+  expect(heard).not.toContain(true);
+  tick({ playing: true, currentTime: 0.5 });
+  expect(heard).toContain(true);
+  stop();
+  const n = heard.length;
+  tick({ playing: true, currentTime: 2 });
+  expect(heard).toHaveLength(n);
+});
+
 test('end-of-song sleep saves the new index and metadata before Next', () => {
   P.setSleep('end');
   jest.advanceTimersByTime(1000);

@@ -577,10 +577,53 @@ test('opened, but the Inbox could not be emptied or the library not saved: not c
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockStore.tracks = [];
   mockFs.set('Music/Inbox/New.mp3', { size: 7, mtime: 1 });
+  // Out of the Inbox and in the folder, but not in the library: "copied, not listed yet", with Try again (tellImport).
   mockStore.failWrites = true;
-  expect(await importOpened(['Music/Inbox/New.mp3'])).toMatchObject({ added: 0, listed: 0, skipped: [expect.stringMatching(/^New\.mp3: couldn't be taken in just now/)] });
+  expect(await importOpened(['Music/Inbox/New.mp3'])).toMatchObject({ added: 1, files: ['New.mp3'], listed: 0, skipped: [], outcome: 'failed' });
   mockStore.failWrites = false;
+  mockFs.set('Music/Inbox/Stuck.mp3', { size: 9, mtime: 1 });
+  const { File } = jest.requireMock('expo-file-system');
+  const spy = jest.spyOn(File.prototype, 'move').mockRejectedValue(new Error('busy'));
+  expect(await importOpened(['Music/Inbox/Stuck.mp3'])).toMatchObject({ added: 0, listed: 0, skipped: [expect.stringMatching(/^Stuck\.mp3: couldn't be taken in just now/)] });
+  spy.mockRestore();
   mockFs.set('Music/Inbox/booklet.pdf', { size: 7, mtime: 1 });
   expect(await importOpened(['Music/Inbox/booklet.pdf'])).toMatchObject({ added: 0, skipped: ['booklet.pdf: not an audio file'] });
   expect(mockFs.has('Music/Inbox/booklet.pdf')).toBe(true);
+});
+
+test('opened through the Inbox, music by name only: judged by the library\'s own row, by this scan or the one at the start', async () => {
+  mockStore.tracks = [];
+  mockTags.mockImplementation(async name => ({ ...good, title: name, notAudio: true }));
+  mockFs.set('Music/Inbox/broken.mp3', { size: 7, mtime: 1 });
+  expect(await importOpened(['Music/Inbox/broken.mp3'])).toMatchObject({ added: 1, listed: 1, cantPlay: ['broken.mp3'], skipped: [] });
+  mockFs.set('Music/Inbox/early.mp3', { size: 8, mtime: 1 });
+  await scan(); // as the app opened
+  expect(await importOpened(['Music/Inbox/early.mp3'])).toMatchObject({ added: 1, listed: 1, cantPlay: ['early.mp3'], skipped: [] });
+});
+
+test('opened through the Inbox under a name already taken: followed to the name it got, never mixed up with the other song', async () => {
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 }); // the library's own, which plays
+  mockTags.mockImplementation(async name => ({ ...good, title: name, notAudio: name === 'a 2.wav' }));
+  mockFs.set('Music/Inbox/a.wav', { size: 7, mtime: 2 });
+  expect(await importOpened(['Music/Inbox/a.wav'])).toMatchObject({ added: 1, files: ['a 2.wav'], listed: 1, cantPlay: ['a 2.wav'], skipped: [] });
+});
+
+test('opened from Cratebox\'s own folder: "already in your library" only when a row says so', async () => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  // Listed: true even when this check of the folder fails.
+  mockFs.set('Music/a.wav', { size: 100, mtime: 1 });
+  mockFs.set('Music/new.mp3', { size: 7, mtime: 1 });
+  mockStore.failWrites = true;
+  expect(await importOpened(['Music/a.wav'])).toMatchObject({ added: 0, skipped: [] });
+  // Not listed: the check failed, or it finished and had to leave the song out.
+  expect(await importOpened(['Music/new.mp3'])).toMatchObject({ added: 0, listed: 0, skipped: [expect.stringMatching(/^new\.mp3: is in Cratebox's folder, but the library couldn't take it in/)] });
+  mockStore.failWrites = false;
+  mockStore.tracks = [{ ...song, file: 'gone.mp3', size: 7 }];
+  mockTags.mockResolvedValue(failed);
+  expect(await importOpened(['Music/new.mp3'])).toMatchObject({ outcome: 'ok', added: 0, skipped: [expect.stringMatching(/^new\.mp3: is in Cratebox's folder/)] });
+  // No song at all, and no file at all.
+  mockFs.set('Music/booklet.pdf', { size: 7, mtime: 1 });
+  expect(await importOpened(['Music/booklet.pdf'])).toMatchObject({ added: 0, skipped: ['booklet.pdf: not an audio file'] });
+  expect(await importOpened(['Music/vanished.mp3', 'Music/Inbox/vanished.mp3'])).toMatchObject({ added: 0, listed: 0,
+    skipped: [expect.stringMatching(/^vanished\.mp3: couldn't be found/), expect.stringMatching(/^vanished\.mp3: couldn't be found/)] });
 });

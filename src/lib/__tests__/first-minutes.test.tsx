@@ -9,11 +9,12 @@ import { KEEPS_PLAYING, runImport } from '../../components/music';
 import { AppError } from '../error-words';
 import type { ImportResult } from '../importer';
 import type { Track } from '../library';
+import * as P from '../player';
 import { notePlay, noteTrouble } from '../rate';
 import * as store from '../store';
 
 jest.setTimeout(20_000);
-const mockImport = { answer: null as null | (() => Promise<ImportResult>), scans: 0 };
+const mockImport = { answer: null as null | (() => Promise<ImportResult>), scans: 0, listed: 0, unplayable: [] as string[] };
 const mockFocus = { on: true, set: new Set<() => void>() };
 const mockAsked = { n: 0 };
 jest.mock('expo-store-review', () => ({ isAvailableAsync: async () => true, requestReview: async () => { mockAsked.n++; } }));
@@ -33,7 +34,7 @@ jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('expo-symbols', () => ({ SymbolView: () => null }));
 jest.mock('../importer', () => {
   const idle = { busy: false, done: 0, total: 0, error: null, checked: true, inboxStalled: false };
-  return { useScanProgress: () => idle, coverUri: () => null, scan: async () => { mockImport.scans++; return 'ok'; }, listedCount: () => 0,
+  return { useScanProgress: () => idle, coverUri: () => null, scan: async () => { mockImport.scans++; return 'ok'; }, listedCount: () => mockImport.listed, unplayableOf: () => mockImport.unplayable,
     importFromFiles: () => mockImport.answer!() };
 });
 jest.mock('../player', () => jest.requireActual('../player.ts')); // the preview's player: the queue is real, no sound
@@ -53,12 +54,16 @@ const open = () => render(<><Library /><Bar /></>);
 const clearFlash = () => act(async () => store.setFlash(''));
 const importing = async (r: Partial<ImportResult>) => { mockImport.answer = async () => ({ ...none, ...r }); await act(async () => { await runImport(); }); };
 let alerts: string[][] = [];
+const nowPlaying = () => { let on = false; const stop = P.watchNow(n => { on = n.playing; }); P.seek(0); stop(); return on; };
+/** What the phone reports once the song really sounds: playing, and its clock moves. */
+const sounds = () => act(async () => { if (!nowPlaying()) P.toggle(); P.seek(1); });
 
 beforeEach(async () => {
   await importing({ picked: 1, added: 1, listed: 1 }); // the last test's empty-handed visit to Files is forgotten
-  mockFocus.on = true; mockFocus.set.clear(); mockImport.scans = 0; mockAsked.n = 0; alerts = [];
+  mockFocus.on = true; mockFocus.set.clear(); mockImport.scans = 0; mockImport.listed = 0; mockImport.unplayable = []; mockAsked.n = 0; alerts = [];
   jest.spyOn(Alert, 'alert').mockImplementation((title, message, buttons) => { alerts.push([String(title), String(message)]); buttons?.[0]?.onPress?.(); }); // Cancel
   jest.spyOn(console, 'warn').mockImplementation(() => {});
+  await act(async () => { P.seek(0); if (nowPlaying()) P.toggle(); });
   store.applyScan([], store.getSavedData().tracks.map(t => t.id));
   await act(async () => { store.setSetting('queue', undefined as never); });
   await clearFlash();
@@ -112,6 +117,50 @@ test('copied but not listed yet is still a question, with the other files\' reas
   expect(alerts[0][1]).toContain('b.pdf: not an audio file.');
 });
 
+describe('Try again after a copy the library could not take in', () => {
+  const retry = async (after: { listed: number; unplayable?: string[] }, added = 1) => {
+    jest.spyOn(Alert, 'alert').mockImplementation((title, message, buttons) => {
+      alerts.push([String(title), String(message)]);
+      mockImport.listed = after.listed; mockImport.unplayable = after.unplayable ?? [];
+      buttons?.[1]?.onPress?.(); // Try again
+    });
+    await importing({ picked: added, added, listed: 0, files: ['a.mp3', 'b.mp3'].slice(0, added), outcome: 'failed' });
+    expect(alerts[0][0]).toMatch(/^Copied \d songs?, not listed yet$/);
+    expect(mockImport.scans).toBe(1);
+  };
+  test('a song the iPhone can\'t play is named then too, not just "Added"', async () => {
+    await open();
+    await retry({ listed: 1, unplayable: ['a.mp3'] });
+    expect(alerts[1]).toEqual(["Added, but this iPhone can't play it", expect.stringContaining('a.mp3: The name says it is music')]);
+    expect(flash).toBe('');
+  });
+  test('one of two came in and won\'t play: how many, which one, and what happens to the rest', async () => {
+    await open();
+    await retry({ listed: 1, unplayable: ['a.mp3'] }, 2);
+    expect(alerts[1]).toEqual(['Added 1 of 2', expect.stringMatching(/a\.mp3: The name says[^]*tries the rest again/)]);
+    expect(flash).toBe('');
+  });
+  test('it came in and plays: one line; some still out, or all: said so', async () => {
+    await open();
+    await retry({ listed: 1 });
+    expect(flash).toBe('Added 1 song.');
+    alerts = []; mockImport.scans = 0;
+    await retry({ listed: 1 }, 2);
+    expect(flash).toMatch(/^Added 1 of 2\./);
+    alerts = []; mockImport.scans = 0;
+    await retry({ listed: 0 });
+    expect(flash).toMatch(/^Still couldn't update/);
+    expect(alerts).toHaveLength(1);
+  });
+});
+
+test('every song is in the library though the check of the folder was cut short: that is "Added", not "not listed yet"', async () => {
+  await open();
+  await importing({ picked: 1, added: 1, listed: 1, outcome: 'failed' });
+  expect(flash).toBe('Added 1 song.');
+  expect(alerts).toEqual([]);
+});
+
 test('the first songs stand alone; the lists about listening come once something was played, and only on the way back', async () => {
   store.applyScan([T('a'), T('b')], []);
   await open();
@@ -153,10 +202,31 @@ test.each<[string, () => Promise<unknown>]>([
   await open();
   await tap();
   expect(store.getData().settings.queue?.at).toBeGreaterThanOrEqual(0);
+  await sounds();
   expect(flash).toBe(KEEPS_PLAYING);
   await clearFlash();
   await tap();
+  await sounds();
   expect(flash).toBe('');
+});
+
+test('the first-play line waits for sound, not for the saved queue: a first song that never starts leaves it to the next', async () => {
+  store.applyScan([T('a'), T('b')], []);
+  await open();
+  await fireEvent.press(screen.getByLabelText(/^Song a,/));
+  expect(store.getData().settings.queue?.at).toBe(0); // saved, and still loading
+  expect(flash).toBe('');
+  await act(async () => { P.toggle(); }); // asked to play, and its clock stands at 0:00
+  expect(flash).toBe('');
+  await act(async () => { P.toggle(); P.seek(5); }); // moved along while paused: no sound either
+  expect(flash).toBe('');
+  await fireEvent.press(screen.getByLabelText(/^Song b,/));
+  expect(flash).toBe('');
+  await sounds();
+  expect(flash).toBe(KEEPS_PLAYING);
+  await clearFlash();
+  await act(async () => { P.seek(2); });
+  expect(flash).toBe(''); // once
 });
 
 test('a song that can\'t play says so, is not a first play, and ends a waiting rating moment', async () => {
@@ -201,5 +271,40 @@ test('bringing music in ends a waiting rating moment, whatever comes of it', asy
     await show(true);
     await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
     expect(mockAsked.n).toBe(1);
+  } finally { jest.useRealTimers(); }
+});
+
+test.each<[string, Partial<ImportResult>]>([
+  ['Files closed with nothing', {}],
+  ['a song brought in', { picked: 1, added: 1, listed: 1 }],
+])('a song that counted while Files was open does not bring the prompt up as the import ends (%s)', async (_, r) => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+  try {
+    store.applyScan([T('a', { plays: 5, lastPlayed: 1 })], []);
+    store.setSetting('rateAsked', 0);
+    await open();
+    mockImport.answer = async () => { notePlay(); return { ...none, ...r }; };
+    await act(async () => { await runImport(); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
+    expect(mockAsked.n).toBe(0);
+  } finally { jest.useRealTimers(); }
+});
+
+test('nor when the person stops waiting for Files, nor when Files answers after that', async () => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+  try {
+    store.applyScan([T('a', { plays: 5, lastPlayed: 1 })], []);
+    store.setSetting('rateAsked', 0);
+    await open();
+    let answer!: (r: ImportResult) => void;
+    mockImport.answer = () => new Promise(res => { answer = res; });
+    await act(async () => { void runImport(); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(5000); notePlay(); });
+    await act(async () => { await runImport(); }); // the × that stops waiting
+    await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
+    expect(mockAsked.n).toBe(0);
+    await act(async () => { answer(none); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
+    expect(mockAsked.n).toBe(0);
   } finally { jest.useRealTimers(); }
 });
