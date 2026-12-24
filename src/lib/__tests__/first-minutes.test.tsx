@@ -10,6 +10,7 @@ import { AppError } from '../error-words';
 import type { ImportResult } from '../importer';
 import type { Track } from '../library';
 import * as P from '../player';
+import { EMPTY } from '../queue';
 import { notePlay, noteTrouble } from '../rate';
 import * as store from '../store';
 
@@ -65,7 +66,7 @@ beforeEach(async () => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   await act(async () => { P.seek(0); if (nowPlaying()) P.toggle(); });
   store.applyScan([], store.getSavedData().tracks.map(t => t.id));
-  await act(async () => { store.setSetting('queue', undefined as never); });
+  await act(async () => { store.setSetting('queue', { ...EMPTY }); }); // as the phone's player leaves it once the app has opened
   await clearFlash();
   noteTrouble();
 });
@@ -206,6 +207,14 @@ test.each<[string, () => Promise<unknown>]>([
   expect(flash).toBe(KEEPS_PLAYING);
   await clearFlash();
   await tap();
+  await sounds();
+  expect(flash).toBe('');
+});
+
+test('someone who listened before is told nothing, also when the queue has run empty', async () => {
+  store.applyScan([T('a', { plays: 1, lastPlayed: 5 })], []);
+  await open();
+  await fireEvent.press(screen.getByLabelText(/^Song a,/));
   await sounds();
   expect(flash).toBe('');
 });

@@ -206,7 +206,9 @@ export const KEEPS_PLAYING = 'Cratebox keeps playing when you lock the phone or 
 let untilHeard: (() => void) | null = null;
 /** Plays from a list; `start` says how. The very first time, one line tells what can't be seen: the music goes on. */
 function playFrom(start: () => void) {
-  const first = !getData().settings.queue;
+  // A saved queue alone is no sign of an earlier play: the phone's player saves an empty one as the app first opens.
+  const { settings, tracks } = getData();
+  const first = (settings.queue?.at ?? -1) < 0 && !tracks.some(t => t.plays > 0 || t.lastPlayed !== null);
   if (!attempt(start, "Couldn't play") || !first || (getData().settings.queue?.at ?? -1) < 0) return;
   untilHeard ??= P.watchNow(now => {
     if (!now.playing || now.time <= 0) return;
